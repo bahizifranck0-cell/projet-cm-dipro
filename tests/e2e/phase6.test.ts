@@ -156,10 +156,10 @@ test("Phase 6 — spécialités, consultation, ordonnance, rendez-vous", async (
   await t.test("dossier central : consultation, rendez-vous et documents réunis", async () => {
     await dent.goto(`${BASE}/patients/${patientId}`);
     await dent.getByRole("tab", { name: /Consultations/ }).click();
-    await dent.getByText("Carie dentaire 36").waitFor();
+    await dent.getByRole("tabpanel").getByText("Carie dentaire 36").waitFor();
     await dent.getByRole("tab", { name: /Documents/ }).click();
-    await dent.getByText(/Ordonnance — BAHATI/).waitFor();
-    await dent.getByText(/Rendez-vous RDV-/).waitFor();
+    await dent.getByRole("tabpanel").getByText(/Ordonnance — BAHATI/).waitFor();
+    await dent.getByRole("tabpanel").getByText(/Rendez-vous RDV-/).waitFor();
     assert.match(consultUrl, /consultations/);
   });
 

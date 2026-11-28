@@ -76,7 +76,7 @@ test("Scénario B — demande de laboratoire", async (t) => {
     await d.getByText("Positif (++)").waitFor();
     await d.goto(`${BASE}/patients/${patientId}`);
     await d.getByRole("tab", { name: /Examens/ }).click();
-    await d.getByText(/Positif \(\+\+\)/).waitFor();
+    await d.getByRole("tabpanel").getByText(/Positif \(\+\+\)/).waitFor();
     const ch = await db.charge.findFirstOrThrow({ where: { patientId, source: "LAB" } });
     assert.equal(ch.total.toString(), "3");
   });

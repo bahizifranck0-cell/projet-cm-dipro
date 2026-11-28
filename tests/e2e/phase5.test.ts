@@ -151,7 +151,8 @@ test("Phase 5 — secrétariat et réception", async (t) => {
     await recep.goto(`${BASE}/reception?vue=jour`);
     await recep.getByRole("listitem").filter({ hasText: LAST }).getByText("Annulé : Patient reparti avant l'orientation").waitFor();
     await recep.goto(patientUrl);
-    await recep.getByText("Motif d'annulation : Patient reparti avant l'orientation").waitFor();
+    await recep.getByRole("tab", { name: /Passages/ }).click(); // le cahier est le premier onglet
+    await recep.getByRole("tabpanel").getByText("Motif d'annulation : Patient reparti avant l'orientation").waitFor();
     await recep.getByRole("button", { name: "Enregistrer l'arrivée" }).waitFor(); // nouveau passage de nouveau possible
   });
 
