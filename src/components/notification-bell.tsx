@@ -14,7 +14,7 @@ export function NotificationBell({ count }: { count: number }) {
         ${on ? "border-white/50 bg-white/20 text-white" : "border-white/25 bg-brand-900/90 text-ink hover:border-white/45 hover:bg-brand-800"}`}>
       <Bell className="size-5" aria-hidden />
       {count > 0 && (
-        <span aria-hidden className="absolute -top-1 -right-1 min-w-5 rounded-full border-2 border-brand-950 bg-danger px-1 text-center text-[11px] leading-4 font-bold text-white">
+        <span aria-hidden className="absolute -top-1 -right-1 min-w-5 rounded-full border-2 border-brand-950 bg-[#c4213a] px-1 text-center text-[11px] leading-4 font-bold text-white">
           {count > 99 ? "99+" : count}
         </span>
       )}

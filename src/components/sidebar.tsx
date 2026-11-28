@@ -13,7 +13,7 @@ type Props = { items: NavItem[]; user: { name: string; role: string; avatar: Rea
 function Badge({ n, dot }: { n?: number; dot?: boolean }) {
   if (!n) return null;
   if (dot) return <span className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-brand-900 bg-danger" aria-hidden />;
-  return <span className="ml-auto min-w-6 rounded-full bg-danger px-1.5 text-center text-xs font-semibold text-white" aria-label={`${n} élément(s) à traiter`}>{n > 99 ? "99+" : n}</span>;
+  return <span className="ml-auto min-w-6 rounded-full bg-[#c4213a] px-1.5 text-center text-xs font-semibold text-white" aria-label={`${n} élément(s) à traiter`}>{n > 99 ? "99+" : n}</span>;
 }
 
 export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
