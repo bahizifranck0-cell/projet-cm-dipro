@@ -1,3 +1,4 @@
+import { reportsFor } from "@/server/services/report-catalog";
 import type { Actor } from "@/server/auth/actor";
 import { can } from "@/server/auth/actor";
 
@@ -14,6 +15,7 @@ const BADGE_OF: Record<string, string> = {
 export function navFor(actor: Actor, counts: Record<string, number> = {}): NavItem[] {
   const items: (NavItem & { show: boolean })[] = [
     { href: "/", label: "Tableau de bord", short: "Accueil", icon: "LayoutDashboard", section: "main", show: can(actor, "dashboard", "view") },
+    { href: "/direction", label: "Tableau de bord du directeur", short: "Direction", icon: "BarChart3", section: "main", show: can(actor, "expenses", "validate") && can(actor, "reports", "view") },
     { href: "/reception", label: "Réception", icon: "ConciergeBell", section: "main", show: can(actor, "reception", "view") },
     { href: "/patients", label: "Patients", icon: "Contact", section: "main", show: can(actor, "patients", "view") },
     { href: "/medecin", label: "Espace médecin", short: "Médecin", icon: "Stethoscope", section: "main", show: can(actor, "consultations", "create") },
@@ -28,6 +30,7 @@ export function navFor(actor: Actor, counts: Record<string, number> = {}): NavIt
     { href: "/rendez-vous", label: "Rendez-vous", icon: "CalendarDays", section: "main", show: can(actor, "appointments", "view") },
     { href: "/documents", label: "Documents", icon: "Files", section: "main", show: can(actor, "documents", "view") },
     { href: "/rapports", label: "Rapports", icon: "BarChart3", section: "main", show: can(actor, "reports", "view") },
+    { href: "/rapports/fichiers", label: "Rapports PDF et CSV", short: "Exports", icon: "Files", section: "main", show: reportsFor(actor).length > 0 },
     { href: "/personnel", label: "Personnel", icon: "IdCard", section: "main", show: can(actor, "hr", "view") },
     { href: "/utilisateurs", label: "Utilisateurs", icon: "Users", section: "admin", show: actor.isSuperAdmin },
     { href: "/parametres/roles", label: "Rôles et permissions", icon: "ShieldCheck", section: "admin", show: actor.isSuperAdmin },

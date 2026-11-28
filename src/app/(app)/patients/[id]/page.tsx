@@ -140,7 +140,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       </Card>
       <Card>
         <Tabs tabs={[
-          ...(tTypes.length ? [{ label: "Cahier", count: timeline.length, content: <PatientTimeline entries={timeline} types={tTypes} filters={{ du: sp.du, au: sp.au, type: sp.type, groupe: sp.groupe }} /> }] : []),
+          ...(tTypes.length ? [{ label: "Cahier", count: timeline.length, content: <PatientTimeline entries={timeline} types={tTypes} patientId={p.id} filters={{ du: sp.du, au: sp.au, type: sp.type, groupe: sp.groupe }} /> }] : []),
           { label: "Passages", count: p.visits.length, content: visits },
           ...(can(actor, "consultations", "view") ? [{ label: "Consultations", count: consults.length, content: consults.length === 0 ? <EmptyState title="Aucune consultation." /> : (
             <ul className="space-y-3">{consults.map((c) => (

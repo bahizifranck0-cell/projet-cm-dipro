@@ -1,0 +1,95 @@
+// Étapes 9-10 (§10, §11) : tableaux de bord par rôle (seulement les données du rôle), tableau du directeur,
+// rapports PDF et CSV de chaque service, cahier d'un patient filtré selon le rôle.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { db } from "../../src/server/db";
+import { ForbiddenError } from "../../src/server/auth/actor";
+import * as patients from "../../src/server/services/patients";
+import * as reception from "../../src/server/services/reception";
+import * as spec from "../../src/server/services/specialties";
+import * as cons from "../../src/server/services/consultations";
+import * as billing from "../../src/server/services/billing";
+import * as cash from "../../src/server/services/cash";
+import { roleDashboard, directorDashboard } from "../../src/server/services/dashboard";
+import { reportCsv, reportPdf, reportsFor, runReport } from "../../src/server/services/report-catalog";
+import { actorWithRole, freshSeed } from "../helpers";
+
+type A = Awaited<ReturnType<typeof actorWithRole>>;
+let secr: A, recep: A, doc: A, labr: A, pharma: A, main: A, fin: A, dg: A, admin: A, nurse: A;
+let patientId = "";
+const from = new Date(Date.now() - 30 * 86400e3), to = new Date(Date.now() + 86400e3);
+
+before(async () => {
+  await freshSeed();
+  [secr, recep, doc, labr, pharma, main, fin, dg, admin, nurse] = await Promise.all(["SECRETAIRE", "RECEPTIONNISTE", "MEDECIN", "RESP_LABORATOIRE", "RESP_PHARMACIE", "CAISSIER", "FINANCE", "DIRECTEUR_GENERAL", "SUPER_ADMIN", "INFIRMIER"].map((r) => actorWithRole(r, { superAdmin: r === "SUPER_ADMIN" })));
+  const g = (await spec.createSpecialty(admin.actor, { name: "Médecine générale" })).id;
+  await spec.assignDoctor(admin.actor, g, doc.emp.id);
+  const p = (await patients.createPatient(secr.actor, { lastName: "Tableau", firstName: "Test", phone: "0997770001" }, { confirmedNotDuplicate: true })).patient!;
+  patientId = p.id;
+  const v = await reception.registerArrival(recep.actor, p.id, { doctorId: doc.emp.id, priority: true });
+  const c = await cons.startConsultation(doc.actor, v.id, g);
+  await cons.saveConsultation(doc.actor, c.id, { diagnosis: "Paludisme simple" });
+  await cons.signConsultation(doc.actor, c.id, { closeVisit: true });
+  await db.charge.create({ data: { patientId: p.id, source: "LAB", description: "Goutte épaisse", quantity: 1, unitPrice: "4", currency: "USD", total: "4", createdById: admin.user.id } });
+  await db.charge.create({ data: { patientId: p.id, source: "CONSULTATION", description: "Consultation", quantity: 1, unitPrice: "6", currency: "USD", total: "6", createdById: admin.user.id } });
+  await cash.openSession(main.actor, { register: "MAIN", currency: "USD", openingFloat: "20" });
+  const inv = await billing.createPatientInvoice(main.actor, p.id, "USD");
+  await billing.recordPayment(main.actor, inv.id, { amount: "10", currency: "USD" });
+});
+after(() => db.$disconnect());
+
+test("tableau de bord : chaque rôle ne reçoit que les sections de son service", async () => {
+  const keys = async (a: A) => (await roleDashboard(a.actor)).map((s) => s.key);
+  assert.deepEqual(await keys(recep), ["reception"]);
+  assert.deepEqual(await keys(doc), ["medecin"]);
+  assert.deepEqual(await keys(labr), ["labo"]);
+  assert.deepEqual(await keys(pharma), ["pharmacie"]);
+  assert.ok((await keys(main)).includes("grande-caisse"));
+  assert.ok(!(await keys(nurse)).includes("grande-caisse"), "l'infirmier ne voit pas la caisse");
+  assert.ok((await keys(admin)).includes("admin"));
+  const gc = (await roleDashboard(main.actor)).find((s) => s.key === "grande-caisse")!;
+  assert.match(String(gc.cards.find((c) => c.label === "Solde actuel")!.value), /30,00/);
+});
+
+test("tableau du directeur : réservé au directeur ; finances, activité, comparaison, 12 mois", async () => {
+  await assert.rejects(directorDashboard(main.actor, { from, to }), ForbiddenError);
+  await assert.rejects(directorDashboard(fin.actor, { from, to }), ForbiddenError, "la comptable a son propre tableau");
+  const d = await directorDashboard(dg.actor, { from, to });
+  assert.equal(d.finances.rev.toString(), "10");
+  assert.deepEqual(Object.keys(d.finances.byService).sort(), ["Consultations", "Laboratoire"]);
+  assert.equal(d.finances.byService.Laboratoire.USD.toString(), "4");
+  assert.equal(d.activity.patients.total, 1); assert.equal(d.activity.patients.nouveaux, 1);
+  assert.equal(d.activity.consultations, 1);
+  assert.equal(d.evolution.length, 12); assert.equal(d.evolution[11].revenue, 10);
+});
+
+test("rapports : chaque rôle n'exporte que ceux de son service ; le directeur les exporte tous", async () => {
+  const k = (a: A) => reportsFor(a.actor).map((r) => r.key).sort();
+  assert.deepEqual(k(labr), ["cahier-patient", "laboratoire"]);
+  assert.deepEqual(k(recep), ["cahier-patient", "caisse-jour"]);
+  assert.ok(k(pharma).includes("pharmacie") && !k(pharma).includes("financier"));
+  assert.equal(k(dg).length, 9, "le directeur : tous les rapports");
+  await assert.rejects(runReport(labr.actor, "financier", { from, to }), ForbiddenError);
+  await assert.rejects(runReport(recep.actor, "caisse-jour", { from, to, register: "MAIN" }), /ne tenez pas cette caisse/);
+});
+
+test("PDF et CSV : mêmes données, en-tête, auteur ; CSV lisible par Excel", async () => {
+  const fr = await runReport(dg.actor, "financier", { from, to });
+  assert.equal(fr.tables[0].rows.find((r) => r[0] === "Laboratoire")![1], "4,00 USD");
+  const { pdf } = await reportPdf(dg.actor, "financier", { from, to });
+  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+  assert.ok(await db.document.findFirst({ where: { type: "REPORT", title: { startsWith: "Rapport financier" } } }), "archivé dans les documents");
+  const csv = await reportCsv(main.actor, "livre-caisse", { from, to, register: "MAIN" });
+  assert.ok(csv.startsWith("﻿Livre de caisse — Grande caisse"));
+  assert.match(csv, /Date;Libellé;Entrée;Sortie;Solde/);
+  assert.match(csv, /par Test CAISSIER-/);
+  const act = await runReport(dg.actor, "activite", { from, to });
+  assert.ok(act.tables[0].rows.some((r) => r[0] === "Consultations" && r[1] === "1"));
+});
+
+test("cahier d'un patient : filtré selon le rôle (la caisse ne voit pas le diagnostic)", async () => {
+  const forDoc = await runReport(doc.actor, "cahier-patient", { from, to, patientId });
+  const forCash = await runReport(main.actor, "cahier-patient", { from: new Date(Date.now() - 86400e3), to, patientId }).catch((e) => e);
+  assert.ok(forDoc.tables[0].rows.some((r) => /Paludisme simple/.test(r[2])));
+  if (!(forCash instanceof Error)) assert.ok(!forCash.tables[0].rows.some((r: string[]) => /Paludisme/.test(r[2])), "pas d'entrée médicale pour la caisse");
+});

@@ -41,6 +41,9 @@ test("Étape 5 — ordonnance, pharmacie, délivrance par lot", async (t) => {
     await d.getByLabel(/Je prescris malgré l'allergie/).check();
     await d.getByRole("button", { name: "Ajouter l'ordonnance" }).click();
     await d.getByRole("status").filter({ hasText: "Ordonnance ajoutée." }).waitFor();
+    // le formulaire se vide après l'ajout (nouvelle saisie) : attendre la liste à jour et le formulaire vierge
+    await d.getByRole("listitem").filter({ hasText: "Aspirine 500 mg" }).first().waitFor();
+    await d.waitForFunction(() => !document.querySelector<HTMLInputElement>("input[name=medication]")?.value && !document.querySelector("input[name=allergyOverride]"));
     await d.getByLabel("Médicament 1").fill(AMOX);
     await d.getByLabel("Quantité à délivrer").fill("4");
     await d.getByRole("button", { name: "Ajouter l'ordonnance" }).click();

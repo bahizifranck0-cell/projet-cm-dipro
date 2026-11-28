@@ -1,71 +1,40 @@
 import Link from "next/link";
-import { BedDouble, Banknote, Clock, FlaskConical, HandCoins, Pill, Stethoscope, Users } from "lucide-react";
+import { BarChart3, Clock } from "lucide-react";
 import { requireActor } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
 import { navFor } from "@/components/nav";
-import { receptionStats } from "@/server/services/reception";
-import { doctorQueue } from "@/server/services/consultations";
-import { labStats } from "@/server/services/laboratory";
-import { pharmacyStats } from "@/server/services/pharmacy";
-import { hospitalStats } from "@/server/services/hospitalization";
-import { fmtMoney } from "@/server/services/billing";
-import { todayBounds } from "@/lib/normalize";
 import { db } from "@/server/db";
 import { Card, PageHeader, StatCard } from "@/components/ui/card";
+import { buttonClass } from "@/components/ui/button-class";
+import { roleDashboard } from "@/server/services/dashboard";
 
 function greeting() {
   const h = Number(new Intl.DateTimeFormat("fr-FR", { hour: "numeric", hour12: false, timeZone: "Africa/Lubumbashi" }).format(new Date()));
   return h >= 18 || h < 4 ? "Bonsoir" : "Bonjour";
 }
 
-/** Tableau de bord adapté au rôle : seules les cartes des modules autorisés, avec des chiffres réels. */
+/** §10 : chaque utilisateur arrive sur le tableau de bord de son service, construit uniquement avec les données de son rôle. */
 export default async function Dashboard() {
   const actor = await requireActor();
   const shortcuts = navFor(actor).filter((i) => i.href !== "/" && i.href !== "/notifications");
-  const { start } = todayBounds();
-  const cards: React.ReactNode[] = [];
-  const S = (k: string, href: string, label: string, value: React.ReactNode, tone?: "blue" | "green" | "amber" | "red", icon?: React.ReactNode) =>
-    cards.push(<Link key={k} href={href} className="block rounded-2xl focus-visible:outline-2"><StatCard label={label} value={value} tone={tone} icon={icon} /></Link>);
-
-  if (can(actor, "reception", "view")) {
-    const r = await receptionStats();
-    S("arr", "/reception", "Arrivées aujourd'hui", r.arrivals, "blue", <Users className="size-4" />);
-    S("wait", "/reception", "En attente d'orientation", r.waiting, "amber", <Clock className="size-4" />);
-  }
-  if (can(actor, "consultations", "create") && actor.employeeId) {
-    const q = await doctorQueue(actor);
-    S("doc", "/medecin", "Mes patients à recevoir", q.filter((v) => v.status !== "IN_CONSULTATION").length, "green", <Stethoscope className="size-4" />);
-  }
-  if (can(actor, "hospitalization", "view")) {
-    const h = await hospitalStats();
-    S("hosp", "/hospitalisation", "Patients hospitalisés", Object.values(h.byType).reduce((a, b) => a + b, 0), "blue", <BedDouble className="size-4" />);
-    S("beds", "/hospitalisation", "Lits disponibles", h.available, "green");
-  }
-  if (can(actor, "laboratory", "view")) {
-    const l = await labStats();
-    S("lab", "/laboratoire", "Analyses à traiter", (l.REQUESTED ?? 0) + (l.SAMPLED ?? 0) + (l.IN_PROGRESS ?? 0), "amber", <FlaskConical className="size-4" />);
-    if (can(actor, "laboratory", "validate")) S("labv", "/laboratoire?vue=AWAITING_VALIDATION", "Résultats à valider", l.AWAITING_VALIDATION ?? 0, "red");
-  }
-  if (can(actor, "pharmacy", "view")) {
-    const p = await pharmacyStats();
-    S("ph", "/pharmacie", "Produits en alerte de stock", p.low, p.low ? "red" : "green", <Pill className="size-4" />);
-  }
-  if (can(actor, "cash", "view")) {
-    const pays = await db.payment.groupBy({ by: ["currency"], where: { receivedAt: { gte: start }, ...(can(actor, "finance", "view") ? {} : { cashierId: actor.userId }) }, _sum: { amount: true } });
-    const open = await db.invoice.count({ where: { status: { in: ["ISSUED", "PARTIALLY_PAID"] } } });
-    S("cash", "/caisse", "Encaissé aujourd'hui", pays.length ? pays.map((p) => fmtMoney(p._sum.amount ?? 0, p.currency)).join(" · ") : "0", "green", <Banknote className="size-4" />);
-    S("inv", "/caisse", "Factures à régler", open, "amber");
-  }
-  if (can(actor, "credit", "validate")) S("cr", "/credits", "Crédits à décider", await db.creditRequest.count({ where: { status: "PENDING" } }), "red", <HandCoins className="size-4" />);
-  if (can(actor, "finance", "view")) {
-    S("debt", "/credits", "Dettes ouvertes", await db.debt.count({ where: { status: { not: "SETTLED" } } }), "amber");
-    if (can(actor, "finance", "validate")) S("exp", "/finance/depenses", "Dépenses à examiner", await db.expense.count({ where: { status: "SUBMITTED" } }), "amber");
-  }
-
+  const sections = await roleDashboard(actor);
+  const director = can(actor, "expenses", "validate") && can(actor, "reports", "view") && can(actor, "finance", "view");
+  const pending = can(actor, "expenses", "validate") ? (await db.expense.count({ where: { status: "SUBMITTED" } })) + (can(actor, "credit", "validate") ? await db.creditRequest.count({ where: { status: "PENDING" } }) : 0) : 0;
   return (
     <>
-      <PageHeader title={`${greeting()}, ${actor.displayName}`} subtitle={actor.roleName} />
-      {cards.length > 0 && <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">{cards}</div>}
+      <PageHeader title={`${greeting()}, ${actor.displayName}`} subtitle={actor.roleName}
+        actions={director && <Link href="/direction" className={buttonClass()}><BarChart3 className="size-4" />Tableau de bord du directeur</Link>} />
+      {pending > 0 && <Link href="/direction" className="mb-5 flex items-center gap-2 rounded-2xl border border-warning/50 bg-warning/15 p-4 text-sm font-semibold hover:bg-warning/25"><Clock className="size-4" aria-hidden />{pending} décision{pending > 1 ? "s" : ""} en attente (dépenses, sorties sans paiement)</Link>}
+      {sections.map((sec) => (
+        <section key={sec.key} aria-label={sec.title} className="mb-6">
+          <h2 className="mb-2 px-1 text-xs font-semibold tracking-wider text-muted uppercase">{sec.title}</h2>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{sec.cards.map((c) => {
+            const card = <><StatCard label={c.label} value={c.value} tone={c.tone} />{c.hint && <p className="mt-1 px-1 text-xs text-muted">{c.hint}</p>}</>;
+            return c.href ? <Link key={c.label} href={c.href} className="block rounded-2xl focus-visible:outline-2">{card}</Link> : <div key={c.label}>{card}</div>;
+          })}</div>
+          {sec.items && sec.items.length > 0 && <ul className="glass mt-3 divide-y divide-white/10 rounded-2xl text-sm">{sec.items.map((it) => <li key={it.text}>{it.href ? <Link href={it.href} className={`block p-3 hover:bg-white/5 ${it.tone === "red" ? "font-semibold text-[#ffd0d5]" : ""}`}>{it.text}</Link> : <span className="block p-3">{it.text}</span>}</li>)}</ul>}
+        </section>
+      ))}
       <Card>
         <h2 className="font-semibold">Accès rapides</h2>
         {shortcuts.length ? (
