@@ -19,7 +19,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const [list, stats] = await Promise.all([listLabRequests(actor, vue as LabRequestStatus | "open"), labStats()]);
   return (<>
     <PageHeader title="Laboratoire" subtitle="Demandes, prélèvements, résultats et validation"
-      actions={<Link href="/laboratoire/catalogue" className={buttonClass("secondary")}><BookOpen className="size-4" />Catalogue d'analyses</Link>} />
+      actions={<div className="flex flex-wrap gap-2"><Link href="/laboratoire/banque-de-sang" className={buttonClass("secondary")}>Banque de sang</Link><Link href="/laboratoire/catalogue" className={buttonClass("secondary")}><BookOpen className="size-4" />Catalogue d'analyses</Link></div>} />
     <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
       <StatCard label="Nouvelles demandes" value={stats.REQUESTED ?? 0} />
       <StatCard label="Prélevées / en cours" value={(stats.SAMPLED ?? 0) + (stats.IN_PROGRESS ?? 0)} tone="amber" />

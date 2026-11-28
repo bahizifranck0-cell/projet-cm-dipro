@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LabRequestStatus } from "@prisma/client";
+import type { LabInterpretation, LabRequestStatus } from "@prisma/client";
 import { db } from "../db";
 import { assertCan, can, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
 import { createPdf, fields as pdfFields, section, paragraph, table, signature } from "../pdf";
@@ -89,7 +89,7 @@ export async function getLabRequest(actor: Actor, id: string) {
 }
 
 async function openRequest(id: string) {
-  const r = await db.labRequest.findUnique({ where: { id }, include: { items: { include: { labTest: true } } } });
+  const r = await db.labRequest.findUnique({ where: { id }, include: { items: { include: { labTest: true } }, patient: true } });
   if (!r) throw new ValidationError("Demande introuvable.");
   if (r.status === "VALIDATED" || r.status === "CANCELLED") throw new ValidationError("Cette demande est clôturée.");
   return r;
@@ -108,8 +108,14 @@ export async function recordSample(actor: Actor, id: string, sampleTypeRaw: stri
   });
 }
 
+/** Repères de résultat (§7 : Normal, Anormal ou Critique ; le sens bas/élevé est précisé). */
+export const FLAGS = ["normal", "bas", "élevé", "anormal", "critique bas", "critique élevé", "critique"] as const;
+export const FLAG_LABEL: Record<(typeof FLAGS)[number], string> = { normal: "Normal", bas: "Anormal — bas", "élevé": "Anormal — élevé", anormal: "Anormal", "critique bas": "CRITIQUE — bas", "critique élevé": "CRITIQUE — élevé", critique: "CRITIQUE" };
+export const INTERPRETATION_LABEL: Record<LabInterpretation, string> = { NORMAL: "Normal", ABNORMAL: "Anormal", CRITICAL: "Critique" };
+export const interpretationOf = (flag?: string | null): LabInterpretation | null => !flag ? null : flag === "normal" ? "NORMAL" : flag.startsWith("critique") ? "CRITICAL" : "ABNORMAL";
+
 const resultsInput = z.object({
-  items: z.array(z.object({ id: z.string(), resultValue: opt(500), flag: z.enum(["", "normal", "bas", "élevé", "anormal"]).optional(), observation: opt(500) })),
+  items: z.array(z.object({ id: z.string(), resultValue: opt(500), flag: z.enum(["", ...FLAGS]).optional(), observation: opt(500) })),
   conclusion: opt(2000),
   submit: z.boolean().default(false),
 });
@@ -125,12 +131,25 @@ export async function enterResults(actor: Actor, id: string, raw: unknown) {
     const filled = new Map(d.items.map((i) => [i.id, i.resultValue]));
     const missing = r.items.filter((i) => !(filled.get(i.id) ?? i.resultValue));
     if (missing.length) throw new ValidationError(`Résultat manquant : ${missing.map((m) => m.labTest.name).join(", ")}.`);
+    const flags = new Map(d.items.map((i) => [i.id, i.flag]));
+    const noFlag = r.items.filter((i) => !(flags.get(i.id) || i.flag));
+    if (noFlag.length) throw new ValidationError(`Indiquez si le résultat est normal, anormal ou critique : ${noFlag.map((m) => m.labTest.name).join(", ")}.`);
   }
+  const critical = d.items.filter((i) => interpretationOf(i.flag) === "CRITICAL");
   await db.$transaction(async (tx) => {
-    for (const i of d.items) await tx.labRequestItem.update({ where: { id: i.id }, data: { resultValue: i.resultValue ?? null, flag: i.flag || null, observation: i.observation ?? null, enteredById: actor.userId, enteredAt: new Date() } });
-    await tx.labRequest.update({ where: { id }, data: { conclusion: d.conclusion ?? null, status: d.submit ? "AWAITING_VALIDATION" : "IN_PROGRESS" } });
+    for (const i of d.items) await tx.labRequestItem.update({ where: { id: i.id }, data: { resultValue: i.resultValue ?? null, flag: i.flag || null, interpretation: interpretationOf(i.flag), observation: i.observation ?? null, enteredById: actor.userId, enteredAt: new Date() } });
+    await tx.labRequest.update({ where: { id }, data: { conclusion: d.conclusion ?? null, status: d.submit ? "AWAITING_VALIDATION" : "IN_PROGRESS", ...(critical.length ? { critical: true } : {}) } });
   });
-  await audit(actor, { action: d.submit ? "SUBMIT" : "RESULTS", module: "laboratory", entityType: "LabRequest", entityId: id });
+  await audit(actor, { action: d.submit ? "SUBMIT" : "RESULTS", module: "laboratory", entityType: "LabRequest", entityId: id, details: critical.length ? { critical: critical.length } : undefined });
+  // §7 : un résultat critique alerte AUSSITÔT le médecin, sans attendre la validation (une seule alerte par demande)
+  if (critical.length && !r.criticalAlertAt) {
+    const c = r.consultationId ? await db.consultation.findUnique({ where: { id: r.consultationId } }) : null;
+    const doctorUser = (await userOfEmployee(c?.doctorId)) ?? r.requestedById;
+    const names = r.items.filter((i) => critical.some((x) => x.id === i.id)).map((i) => `${i.labTest.name} : ${d.items.find((x) => x.id === i.id)?.resultValue ?? ""}`).join(" ; ");
+    await notify([doctorUser], { module: "consultations", type: "LAB_CRITICAL", title: `RÉSULTAT CRITIQUE — ${displayName(r.patient)} (${r.number})`, body: names, entityType: "LabRequest", entityId: id, link: `/laboratoire/${id}`, dedupeKey: `lab:${id}:critical` });
+    await notifyPermission("laboratory", "validate", { module: "laboratory", type: "LAB_CRITICAL", title: `Résultat critique à valider en priorité (${r.number})`, body: names, entityType: "LabRequest", entityId: id, link: `/laboratoire/${id}`, dedupeKey: `lab:${id}:critical-lab` }, db, actor.userId);
+    await db.labRequest.update({ where: { id }, data: { criticalAlertAt: new Date() } });
+  }
   if (d.submit) await notifyPermission("laboratory", "validate", { module: "laboratory", type: "LAB_TO_VALIDATE", title: `Résultats à valider (${r.number})`, entityType: "LabRequest", entityId: id, link: `/laboratoire/${id}`, dedupeKey: `lab:${id}:validate` }, db, actor.userId);
 }
 
@@ -143,7 +162,7 @@ export async function validateResults(actor: Actor, id: string) {
   await db.$transaction(async (tx) => {
     await tx.labRequest.update({ where: { id }, data: { status: "VALIDATED", validatedById: actor.userId, validatedAt: new Date() } });
     const results = r.items.map((i) => `${i.labTest.name} : ${i.resultValue}${i.flag && i.flag !== "normal" ? ` (${i.flag})` : ""}`).join(" ; ");
-    await addTimelineEntry(tx, { patientId: r.patientId, type: "LAB", summary: `Résultats validés (${r.number}) — ${results}`, refType: "LabRequest", refId: id, actor, visitId: r.visitId, department: "Laboratoire" });
+    await addTimelineEntry(tx, { patientId: r.patientId, type: "LAB", summary: `Résultats validés (${r.number})${r.critical ? " — CRITIQUE" : ""} — ${results}`, refType: "LabRequest", refId: id, actor, visitId: r.visitId, department: "Laboratoire" });
     await audit(actor, { action: "VALIDATE", module: "laboratory", entityType: "LabRequest", entityId: id }, tx);
   });
   const doc = await labResultPdf(actor, id);

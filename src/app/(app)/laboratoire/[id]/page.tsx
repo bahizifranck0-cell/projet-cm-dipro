@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, FileText } from "lucide-react";
 import { requireActor } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
-import { getLabRequest, LAB_STATUS } from "@/server/services/laboratory";
+import { FLAG_LABEL, getLabRequest, LAB_STATUS } from "@/server/services/laboratory";
 import { markEntityRead } from "@/server/services/notifications";
 import { displayName, ageFrom } from "@/server/services/patients";
 import { Alert, Badge, Card, PageHeader } from "@/components/ui/card";
@@ -26,6 +26,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     <Link href={can(actor, "laboratory", "view") ? "/laboratoire" : `/patients/${r.patientId}`} className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />{can(actor, "laboratory", "view") ? "Laboratoire" : "Dossier du patient"}</Link>
     <PageHeader title={`Demande ${r.number}`} subtitle={`${displayName(r.patient)} · ${r.patient.patientNumber}${age !== null ? ` · ${age} ans` : ""}`}
       actions={<Badge tone={r.status === "VALIDATED" ? "green" : r.status === "CANCELLED" ? "red" : "amber"}>{LAB_STATUS[r.status]}</Badge>} />
+    {r.critical && <Alert tone="danger"><strong>Résultat critique</strong> — le médecin a été alerté{r.criticalAlertAt ? ` le ${fmtDateTime(r.criticalAlertAt)}` : ""}.</Alert>}
     <Card className="space-y-2 text-sm">
       <p><span className="text-muted">Demandé par :</span> {r.consultation ? `Dr ${r.consultation.doctor.lastName.toUpperCase()} ${r.consultation.doctor.firstName} (${r.consultation.specialty.name})` : r.requestedByName} · {fmtDateTime(r.requestedAt)}</p>
       {r.clinicalInfo && <p><span className="text-muted">Renseignements cliniques :</span> {r.clinicalInfo}</p>}
@@ -42,7 +43,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       ) : (
         <div className="space-y-3">
           <ul className="divide-y divide-white/10 text-sm">{r.items.map((i) => <li key={i.id} className="grid gap-1 py-2 sm:grid-cols-[2fr_1fr_1fr_2fr]">
-            <span className="font-medium">{i.labTest.name}</span><span>{i.resultValue ?? "—"} {i.unit}</span><span>{i.flag && <Badge tone={i.flag === "normal" ? "green" : "amber"}>{i.flag}</Badge>}</span><span className="text-muted">{i.referenceRange}{i.observation && ` · ${i.observation}`}</span></li>)}</ul>
+            <span className="font-medium">{i.labTest.name}</span><span>{i.resultValue ?? "—"} {i.unit}</span><span>{i.flag && <Badge tone={i.flag === "normal" ? "green" : i.flag.startsWith("critique") ? "red" : "amber"}>{FLAG_LABEL[i.flag as keyof typeof FLAG_LABEL] ?? i.flag}</Badge>}</span><span className="text-muted">{i.referenceRange}{i.observation && ` · ${i.observation}`}</span></li>)}</ul>
           {r.conclusion && r.status !== "CANCELLED" && <p className="text-sm"><span className="text-muted">Conclusion :</span> {r.conclusion}</p>}
           {r.status === "AWAITING_VALIDATION" && (can(actor, "laboratory", "validate") ? <ValidateButton id={r.id} /> : <Alert tone="warning">En attente de validation par le responsable du laboratoire.</Alert>)}
           {r.status === "AWAITING_VALIDATION" && work && <p className="text-xs text-muted">Pour corriger avant validation, contactez le responsable du laboratoire.</p>}

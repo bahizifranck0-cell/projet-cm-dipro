@@ -608,6 +608,7 @@ model Patient {
   origin                 String                 @default("online") // "local" (serveur de la clinique) ou "online"
   patientTimelineEntries PatientTimelineEntry[]
   allergies              PatientAllergy[]
+  bloodUnits             BloodUnit[]
 
   @@index([lastName, firstName])
   @@index([phone])
@@ -963,6 +964,13 @@ model Newborn {
 
 // ───────────────────────────── Laboratoire ─────────────────────────────
 
+// §7 : résultat Normal, Anormal ou Critique (un résultat critique alerte aussitôt le médecin).
+enum LabInterpretation {
+  NORMAL
+  ABNORMAL
+  CRITICAL
+}
+
 // Catalogue d'analyses : à remplir par l'hôpital (aucune analyse inventée).
 model LabTest {
   id             String  @id @default(uuid())
@@ -986,20 +994,22 @@ model LabTest {
 }
 
 model LabRequest {
-  id             String           @id @default(uuid())
-  number         String           @unique
-  patientId      String
-  visitId        String?
-  consultationId String?
-  requestedById  String
-  departmentId   String?
-  clinicalInfo   String?
-  status         LabRequestStatus @default(REQUESTED)
-  requestedAt    DateTime         @default(now())
-  validatedById  String?
-  validatedAt    DateTime?
-  conclusion     String?
-  patientVisible Boolean          @default(true)
+  id              String           @id @default(uuid())
+  number          String           @unique
+  patientId       String
+  visitId         String?
+  consultationId  String?
+  requestedById   String
+  departmentId    String?
+  clinicalInfo    String?
+  status          LabRequestStatus @default(REQUESTED)
+  requestedAt     DateTime         @default(now())
+  validatedById   String?
+  validatedAt     DateTime?
+  conclusion      String?
+  patientVisible  Boolean          @default(true)
+  critical        Boolean          @default(false) // au moins un résultat critique
+  criticalAlertAt DateTime? // alerte envoyée au médecin
 
   patient      Patient          @relation(fields: [patientId], references: [id])
   visit        Visit?           @relation(fields: [visitId], references: [id])
@@ -1019,13 +1029,14 @@ model LabRequest {
 }
 
 model LabRequestItem {
-  id             String    @id @default(uuid())
+  id             String             @id @default(uuid())
   labRequestId   String
   labTestId      String
   resultValue    String?
   unit           String?
   referenceRange String?
-  flag           String? // ex : normal, bas, élevé
+  flag           String? // ex : normal, bas, élevé, critique bas
+  interpretation LabInterpretation?
   observation    String?
   enteredById    String?
   enteredAt      DateTime?
@@ -1038,6 +1049,52 @@ model LabRequestItem {
   updatedAt   DateTime @default(now()) @updatedAt
   createdById String?
   origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+}
+
+// ── Banque de sang (§7) : poches par groupe sanguin avec péremption ; entrées et sorties tracées vers un patient ──
+enum BloodComponent {
+  WHOLE_BLOOD
+  RED_CELLS
+  PLASMA
+  PLATELETS
+}
+
+enum BloodUnitStatus {
+  AVAILABLE
+  TRANSFUSED
+  DISCARDED
+}
+
+model BloodUnit {
+  id             String          @id @default(uuid())
+  number         String          @unique // numéro de la poche
+  bloodGroup     BloodGroup
+  component      BloodComponent  @default(WHOLE_BLOOD)
+  volumeMl       Int?
+  collectedAt    DateTime?       @db.Date
+  expiryDate     DateTime        @db.Date
+  source         String? // donneur, centre de transfusion…
+  status         BloodUnitStatus @default(AVAILABLE)
+  receivedAt     DateTime        @default(now())
+  receivedById   String
+  patientId      String?
+  admissionId    String?
+  transfusedAt   DateTime?
+  transfusedById String?
+  discardedAt    DateTime?
+  discardedById  String?
+  outReason      String? // motif de l'écartement ou remarque de transfusion
+
+  patient Patient? @relation(fields: [patientId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
+  @@index([status, bloodGroup, expiryDate])
+  @@index([patientId])
 }
 
 model LabSample {

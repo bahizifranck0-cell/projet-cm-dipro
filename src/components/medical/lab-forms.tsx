@@ -45,7 +45,10 @@ export function ResultsForm({ id, items, conclusion, canSubmit }: { id: string; 
         <legend className="px-1 text-sm font-semibold">{i.name}{i.unit && <span className="font-normal text-muted"> ({i.unit})</span>}{i.referenceRange && <span className="block font-normal text-xs text-muted">Référence : {i.referenceRange}</span>}</legend>
         <input type="hidden" name="itemId" value={i.id} />
         <label className="block"><span className="mb-1 block text-sm">Résultat</span><input name={`value_${i.id}`} defaultValue={i.resultValue ?? ""} className="field" /></label>
-        <label className="block"><span className="mb-1 block text-sm">Interprétation</span><Select name={`flag_${i.id}`} defaultValue={i.flag ?? ""}><option value="">—</option><option value="normal">Normal</option><option value="bas">Bas</option><option value="élevé">Élevé</option><option value="anormal">Anormal</option></Select></label>
+        <label className="block"><span className="mb-1 block text-sm">Interprétation</span><Select name={`flag_${i.id}`} defaultValue={i.flag ?? ""}><option value="">—</option>
+          <optgroup label="Normal"><option value="normal">Normal</option></optgroup>
+          <optgroup label="Anormal"><option value="bas">Anormal — bas</option><option value="élevé">Anormal — élevé</option><option value="anormal">Anormal</option></optgroup>
+          <optgroup label="Critique (alerte immédiate au médecin)"><option value="critique bas">CRITIQUE — bas</option><option value="critique élevé">CRITIQUE — élevé</option><option value="critique">CRITIQUE</option></optgroup></Select></label>
         <label className="block"><span className="mb-1 block text-sm">Observation</span><input name={`obs_${i.id}`} defaultValue={i.observation ?? ""} className="field" /></label>
       </fieldset>
     ))}
