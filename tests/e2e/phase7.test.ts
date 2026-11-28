@@ -56,7 +56,8 @@ test("Phase 7 — hospitalisation", async (t) => {
     for (const code of ["1", "2"]) {
       await resp.getByLabel(`Nouveau lit dans H${run.toUpperCase()}`).fill(code);
       await resp.getByLabel(`Nouveau lit dans H${run.toUpperCase()}`).press("Enter");
-      await resp.getByRole("listitem").filter({ hasText: new RegExp(`^Lit ${code}`) }).first().waitFor();
+      const card = resp.getByRole("heading", { name: new RegExp(`^H${run.toUpperCase()} —`) }).locator("xpath=.."); // la carte de CETTE chambre
+      await card.getByRole("listitem").filter({ hasText: new RegExp(`^Lit ${code}`) }).first().waitFor();
     }
     assert.deepEqual(await axeViolations(resp), []);
   });
@@ -101,7 +102,7 @@ test("Phase 7 — hospitalisation", async (t) => {
     await dlg.getByText(/Sortie bloquée : des prestations ne sont pas encore facturées/).waitFor();
     const a = await db.admission.findFirstOrThrow({ where: { patientId } });
     assert.equal(a.status, "ACTIVE");
-    const stay = await db.charge.findFirstOrThrow({ where: { source: "HOSPITALIZATION", sourceId: a.id } });
+    const stay = await db.charge.findFirstOrThrow({ where: { source: "HOSPITALIZATION", admissionId: a.id, status: "ACTIVE" } }); // §7 : une ligne par chambre
     assert.equal(stay.unitPrice.toString(), "15");
     await resp.keyboard.press("Escape");
   });

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { BedDouble, LogOut } from "lucide-react";
 import { useActionToast } from "@/components/ui/toast";
-import { admitAction, assignBedAction, bedAction, bedServiceAction, dischargeAction, maternityAction, newbornAction, noteAction, roomAction, stayChargeAction } from "@/app/(app)/hospitalisation/actions";
+import { admitAction, assignBedAction, bedAction, bedServiceAction, dischargeAction, maternityAction, newbornAction, noteAction, roomAction, stayChargeAction, roomPriceAction } from "@/app/(app)/hospitalisation/actions";
 import { Dialog } from "@/components/ui/dialog";
 import { Button, SubmitButton } from "@/components/ui/button";
 import { Field, FormMessage, Input, Select, Textarea } from "@/components/ui/form";
@@ -102,13 +102,23 @@ export function DischargeForm({ id, blocked }: { id: string; blocked: string | n
 
 export function RoomForm({ departments }: { departments: Opt[] }) {
   const [state, action] = useActionToast(roomAction);
-  return (<form action={action} key={state?.ok ? String(Math.random()) : "room"} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+  return (<form action={action} key={state?.ok ? String(Math.random()) : "room"} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 lg:items-end">
     <Field label="Code *" name="code" state={state}><Input name="code" required state={state} /></Field>
     <Field label="Nom *" name="name" state={state}><Input name="name" required state={state} /></Field>
     <Field label="Catégorie *" name="category" state={state} hint="Ex. : commune, privée, maternité…"><Input name="category" required state={state} /></Field>
     <Field label="Service" name="departmentId" state={state}><Select name="departmentId" defaultValue="" state={state}><option value="">—</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
+    <div className="grid grid-cols-[1fr_80px] gap-2"><Field label="Prix par nuit" name="pricePerNight" state={state}><Input name="pricePerNight" inputMode="decimal" state={state} /></Field><Field label="Devise" name="currency" state={state}><Select name="currency" defaultValue="USD" state={state}><option>USD</option><option>CDF</option></Select></Field></div>
     <SubmitButton>Créer la chambre</SubmitButton>
-    <div className="sm:col-span-2 lg:col-span-5"><FormMessage state={state} /></div>
+    <div className="sm:col-span-2 lg:col-span-6"><FormMessage state={state} /></div>
+  </form>);
+}
+export function RoomPriceForm({ roomId, roomCode, price, currency }: { roomId: string; roomCode: string; price: string; currency: string }) {
+  const [state, action] = useActionToast(roomPriceAction.bind(null, roomId));
+  return (<form action={action} className="flex flex-wrap items-end gap-2">
+    <label className="text-sm"><span className="mb-1 block text-muted">Prix par nuit</span><input name="pricePerNight" defaultValue={price} inputMode="decimal" aria-label={`Prix par nuit de ${roomCode}`} className="field !w-28" /></label>
+    <select name="currency" defaultValue={currency} aria-label={`Devise du prix de ${roomCode}`} className="field !w-24"><option>USD</option><option>CDF</option></select>
+    <SubmitButton variant="secondary" pendingLabel="…">Enregistrer le prix</SubmitButton>
+    {state?.error && <p className="w-full text-sm text-danger" role="alert">{state.error}</p>}
   </form>);
 }
 export function BedForm({ roomId, roomCode }: { roomId: string; roomCode: string }) {

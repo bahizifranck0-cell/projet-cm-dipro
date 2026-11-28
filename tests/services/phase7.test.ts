@@ -75,10 +75,11 @@ test("sortie bloquée si impayé ; possible après crédit approuvé par le DG ;
   await db.tariffItem.create({ data: { code: `HOSP-${Date.now()}`, name: "Journée d'hospitalisation", category: "HOSPITALIZATION", price: "20.00", currency: "USD", unit: "jour" } });
   await assert.rejects(hosp.discharge(nurse.actor, a.id), ForbiddenError);
   await assert.rejects(hosp.discharge(resp.actor, a.id), /Sortie bloquée : des prestations ne sont pas encore facturées/);
-  const stay = await db.charge.findFirstOrThrow({ where: { source: "HOSPITALIZATION", sourceId: a.id } });
+  // §7 : nuits facturées par chambre (chambre sans prix → tarif « hospitalisation » général), séjour du jour = 1 nuit
+  const stay = await db.charge.findFirstOrThrow({ where: { source: "HOSPITALIZATION", admissionId: a.id, status: "ACTIVE" } });
   assert.equal(stay.quantity.toString(), "1"); assert.equal(stay.total.toString(), "20");
   await hosp.updateStayCharge(resp.actor, a.id);
-  assert.equal(await db.charge.count({ where: { source: "HOSPITALIZATION", sourceId: a.id } }), 1, "jamais dupliqué");
+  assert.equal(await db.charge.count({ where: { source: "HOSPITALIZATION", admissionId: a.id, status: "ACTIVE" } }), 1, "jamais dupliqué");
   // Facture émise mais non payée (la facturation complète est testée en phase 10)
   const charges = await db.charge.findMany({ where: { patientId: a.patientId, status: "ACTIVE", invoiceId: null } });
   const inv = await db.invoice.create({ data: { number: `T-${Date.now()}`, type: "PATIENT", patientId: a.patientId, currency: "USD", subtotal: "20", total: "20", status: "ISSUED", charges: { connect: charges.map((c) => ({ id: c.id })) } } });

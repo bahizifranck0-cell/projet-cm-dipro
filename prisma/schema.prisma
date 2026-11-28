@@ -814,12 +814,14 @@ model AppointmentEvent {
 // ─────────────── Urgences, hospitalisation, maternité ───────────────
 
 model Room {
-  id           String  @id @default(uuid())
-  code         String  @unique
-  name         String
-  category     String // configurable : pas de catégories imposées
-  departmentId String?
-  active       Boolean @default(true)
+  id            String   @id @default(uuid())
+  code          String   @unique
+  name          String
+  category      String // configurable : pas de catégories imposées
+  departmentId  String?
+  active        Boolean  @default(true)
+  pricePerNight Decimal? @db.Decimal(14, 2) // §7 : prix par nuit selon la chambre (null : tarif « hospitalisation » général)
+  currency      Currency @default(USD)
 
   department Department? @relation(fields: [departmentId], references: [id])
   beds       Bed[]

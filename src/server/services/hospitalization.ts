@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { Prisma, type AdmissionType, type FormContext } from "@prisma/client";
-import { db } from "../db";
-import { assertCan, can, ValidationError, type Actor } from "../auth/actor";
+import { db, type Tx } from "../db";
+import { assertCan, can, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
+import { setCurrentUser } from "../context";
 import { audit } from "./audit";
 import { chargeFromTariff } from "./charges";
 import { financialClearance } from "./clearance";
@@ -13,14 +14,27 @@ import { addTimelineEntry } from "./timeline";
 export const ADMISSION_TYPE: Record<AdmissionType, string> = { EMERGENCY: "Urgence", HOSPITALIZATION: "Hospitalisation", MATERNITY: "Maternité" };
 
 // ── Chambres et lits (configurés selon la réalité de l'hôpital : rien n'est créé d'office) ──
-const roomInput = z.object({ code: req("Le code", 20), name: req("Le nom", 80), category: req("La catégorie", 60), departmentId: opt(40) });
+const price = z.string().trim().optional().transform((v) => (v ? v.replace(",", ".") : null)).refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), "Prix par nuit invalide (ex. 15.00).");
+const roomInput = z.object({ code: req("Le code", 20), name: req("Le nom", 80), category: req("La catégorie", 60), departmentId: opt(40), pricePerNight: price, currency: z.enum(["USD", "CDF"]).default("USD") });
 
 export async function createRoom(actor: Actor, raw: unknown) {
   assertCan(actor, "hospitalization", "create");
   const d = parse(roomInput, raw);
   if (await db.room.findUnique({ where: { code: d.code.toUpperCase() } })) throw new ValidationError("Ce code de chambre existe déjà.", "code");
-  const r = await db.room.create({ data: { ...d, code: d.code.toUpperCase() } });
+  const r = await db.room.create({ data: { ...d, code: d.code.toUpperCase(), pricePerNight: d.pricePerNight ? new Prisma.Decimal(d.pricePerNight) : null } });
   await audit(actor, { action: "CREATE", module: "hospitalization", entityType: "Room", entityId: r.id, details: d });
+  return r;
+}
+
+/** Prix par nuit de la chambre (§7) ; vide = tarif « hospitalisation » général. S'applique aux nuits pas encore facturées. */
+export const canSetRoomPrice = (a: Actor) => can(a, "hospitalization", "validate") || can(a, "billing", "update");
+export async function setRoomPrice(actor: Actor, roomId: string, raw: { pricePerNight?: string; currency?: string }) {
+  if (!canSetRoomPrice(actor)) throw new ForbiddenError("Seuls le responsable du service ou la gestion des tarifs fixent le prix d'une chambre.");
+  setCurrentUser(actor.userId);
+  const d = parse(z.object({ pricePerNight: price, currency: z.enum(["USD", "CDF"]).default("USD") }), raw);
+  const before = await db.room.findUniqueOrThrow({ where: { id: roomId } });
+  const r = await db.room.update({ where: { id: roomId }, data: { pricePerNight: d.pricePerNight ? new Prisma.Decimal(d.pricePerNight) : null, currency: d.currency } });
+  await audit(actor, { action: "UPDATE", module: "hospitalization", entityType: "Room", entityId: roomId, details: { pricePerNight: { before: before.pricePerNight?.toString() ?? null, after: d.pricePerNight }, currency: d.currency } });
   return r;
 }
 
@@ -157,16 +171,69 @@ export async function registerNewborn(actor: Actor, deliveryRecordId: string, ra
 }
 
 /** Frais de séjour : nombre de jours × tarif d'hospitalisation du catalogue (mis à jour, jamais dupliqué). */
+// ── Nuits facturées (§7) ──
+const TZ_OFFSET = 2 * 3600e3; // Goma : UTC+2, sans heure d'été
+const localDay = (d: Date) => Math.floor((d.getTime() + TZ_OFFSET) / 86400e3);
+/** Nuits passées entre deux instants = nombre de minuits (heure de Goma) franchis. */
+export const nightsBetween = (from: Date, to: Date) => Math.max(0, localDay(to) - localDay(from));
+
+/**
+ * Nuits du séjour, chambre par chambre (un changement de lit dans une autre chambre change le prix).
+ * Un séjour qui a occupé un lit compte au moins une nuit (hospitalisation de jour).
+ */
+export async function stayNights(admissionId: string, tx: Tx = db) {
+  const a = await tx.admission.findUniqueOrThrow({ where: { id: admissionId }, include: { bedAssignments: { orderBy: { startAt: "asc" }, include: { bed: { include: { room: true } } } } } });
+  const end = a.dischargedAt ?? new Date();
+  const byRoom = new Map<string, { room: (typeof a.bedAssignments)[number]["bed"]["room"]; nights: number }>();
+  for (const s of a.bedAssignments) {
+    const n = nightsBetween(s.startAt, s.endAt ?? end);
+    const cur = byRoom.get(s.bed.roomId) ?? { room: s.bed.room, nights: 0 };
+    cur.nights += n; byRoom.set(s.bed.roomId, cur);
+  }
+  const rooms = [...byRoom.values()];
+  const total = rooms.reduce((x, r) => x + r.nights, 0);
+  if (rooms.length && total === 0) rooms[rooms.length - 1].nights = 1;
+  return { admission: a, rooms, total: Math.max(total, rooms.length ? 1 : 0) };
+}
+
+/**
+ * Prestations « séjour » : une ligne par chambre (nuits × prix de la chambre, ou tarif « hospitalisation » général
+ * si la chambre n'a pas de prix). Les lignes déjà facturées ne bougent plus. Sans lit : ancien calcul au jour.
+ */
 export async function updateStayCharge(actor: Actor, admissionId: string) {
-  const a = await db.admission.findUniqueOrThrow({ where: { id: admissionId } });
-  const days = Math.max(1, Math.ceil(((a.dischargedAt ?? new Date()).getTime() - a.admittedAt.getTime()) / 86400e3));
   return db.$transaction(async (tx) => {
-    const existing = await tx.charge.findFirst({ where: { source: "HOSPITALIZATION", sourceId: admissionId, status: "ACTIVE" } });
-    if (existing) {
-      if (existing.invoiceId) return existing; // déjà facturé : ne plus toucher
-      return tx.charge.update({ where: { id: existing.id }, data: { quantity: days, total: existing.unitPrice.mul(days), description: `Séjour (${days} jour${days > 1 ? "s" : ""})` } });
+    const { admission: a, rooms } = await stayNights(admissionId, tx);
+    if (!rooms.length) {
+      const days = Math.max(1, Math.ceil(((a.dischargedAt ?? new Date()).getTime() - a.admittedAt.getTime()) / 86400e3));
+      const existing = await tx.charge.findFirst({ where: { source: "HOSPITALIZATION", sourceId: admissionId, status: "ACTIVE" } });
+      if (existing) {
+        if (existing.invoiceId) return [existing];
+        return [await tx.charge.update({ where: { id: existing.id }, data: { quantity: days, total: existing.unitPrice.mul(days), description: `Séjour (${days} jour${days > 1 ? "s" : ""})` } })];
+      }
+      const c = await chargeFromTariff(tx, { patientId: a.patientId, visitId: a.visitId, admissionId, source: "HOSPITALIZATION", sourceId: admissionId, category: "HOSPITALIZATION", quantity: days, description: `Séjour (${days} jour${days > 1 ? "s" : ""})`, createdById: actor.userId });
+      return c ? [c] : [];
     }
-    return chargeFromTariff(tx, { patientId: a.patientId, visitId: a.visitId, admissionId, source: "HOSPITALIZATION", sourceId: admissionId, category: "HOSPITALIZATION", quantity: days, description: `Séjour (${days} jour${days > 1 ? "s" : ""})`, createdById: actor.userId });
+    // ancienne ligne unique « au jour », pas encore facturée : remplacée par le calcul par chambre
+    await tx.charge.updateMany({ where: { source: "HOSPITALIZATION", sourceId: admissionId, status: "ACTIVE", invoiceId: null }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: actor.userId, cancelReason: "Remplacée par les nuits facturées par chambre" } });
+    const tariff = await tx.tariffItem.findFirst({ where: { active: true, category: "HOSPITALIZATION" }, orderBy: { createdAt: "asc" } });
+    const out = [];
+    for (const { room, nights } of rooms) {
+      const unitPrice = room.pricePerNight ?? tariff?.price ?? null;
+      if (!unitPrice || nights <= 0) continue;
+      const currency = room.pricePerNight ? room.currency : tariff!.currency;
+      const sourceId = `${admissionId}:${room.id}`;
+      const description = `Séjour — chambre ${room.code} (${room.name}) : ${nights} nuit${nights > 1 ? "s" : ""}`;
+      const lines = await tx.charge.findMany({ where: { source: "HOSPITALIZATION", sourceId, status: "ACTIVE" } });
+      const billed = lines.filter((l) => l.invoiceId).reduce((x, l) => x + Number(l.quantity), 0);
+      const open = lines.find((l) => !l.invoiceId);
+      const qty = nights - billed; // nuits pas encore facturées
+      if (qty <= 0) { if (open) await tx.charge.update({ where: { id: open.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: actor.userId, cancelReason: "Plus de nuit à facturer" } }); continue; }
+      const total = unitPrice.mul(qty);
+      out.push(open
+        ? await tx.charge.update({ where: { id: open.id }, data: { quantity: qty, unitPrice, currency, total, description } })
+        : await tx.charge.create({ data: { patientId: a.patientId, visitId: a.visitId, admissionId, source: "HOSPITALIZATION", sourceId, tariffItemId: room.pricePerNight ? null : tariff?.id ?? null, description, quantity: qty, unitPrice, currency, total, createdById: actor.userId } }));
+    }
+    return out;
   });
 }
 
@@ -189,8 +256,12 @@ export async function discharge(actor: Actor, admissionId: string, notes?: strin
     ? await db.creditRequest.findFirst({ where: { patientId: a.patientId, status: "APPROVED", admission: null }, orderBy: { decidedAt: "desc" } })
     : null;
   await db.$transaction(async (tx) => {
-    const open = await tx.bedAssignment.findFirst({ where: { admissionId, endAt: null } });
-    if (open) { await tx.bedAssignment.update({ where: { id: open.id }, data: { endAt: new Date() } }); await tx.bed.update({ where: { id: open.bedId }, data: { status: "AVAILABLE" } }); }
+    const open = await tx.bedAssignment.findFirst({ where: { admissionId, endAt: null }, include: { bed: { include: { room: true } } } });
+    if (open) {
+      await tx.bedAssignment.update({ where: { id: open.id }, data: { endAt: new Date() } }); await tx.bed.update({ where: { id: open.bedId }, data: { status: "AVAILABLE" } });
+      // §7 : notification « lit libéré »
+      await notifyPermission("hospitalization", "update", { module: "hospitalization", type: "BED_FREED", title: `Lit libéré : ${open.bed.room.code} — ${open.bed.code}`, body: open.bed.room.name, entityType: "Bed", entityId: open.bedId, link: "/hospitalisation", dedupeKey: `bed-free:${open.id}` }, tx, actor.userId);
+    }
     await tx.admission.update({ where: { id: admissionId }, data: { status: "DISCHARGED", dischargedAt: new Date(), dischargedById: actor.userId, dischargeNotes: notes?.trim() || null, dischargeCreditRequestId: credit?.id ?? null } });
     if (a.visitId) await tx.visit.update({ where: { id: a.visitId }, data: { status: "CLOSED", closedAt: new Date() } });
     await addTimelineEntry(tx, { patientId: a.patientId, type: "DISCHARGE", summary: `Sortie${credit ? " (solde couvert par un crédit du Directeur général)" : ""}${notes?.trim() ? ` — ${notes.trim().slice(0, 150)}` : ""}`, refType: "Admission", refId: admissionId, actor, visitId: a.visitId, admissionId, department: "Urgences et hospitalisation" });

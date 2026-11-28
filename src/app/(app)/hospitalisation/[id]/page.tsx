@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requirePage } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
-import { ADMISSION_TYPE, getAdmission, MATERNITY_CONTEXTS } from "@/server/services/hospitalization";
+import { ADMISSION_TYPE, getAdmission, MATERNITY_CONTEXTS, stayNights } from "@/server/services/hospitalization";
 import { financialClearance } from "@/server/services/clearance";
 import { activeForm } from "@/server/services/specialties";
 import { availableBeds } from "@/server/services/beds";
@@ -27,6 +27,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   await markEntityRead(actor, "Admission", id);
   const active = a.status === "ACTIVE";
   const edit = active && can(actor, "hospitalization", "update");
+  const nights = await stayNights(id);
   const [beds, fin, forms] = await Promise.all([
     edit ? availableBeds() : Promise.resolve([]),
     financialClearance(a.patientId),
@@ -89,6 +90,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           <Link href={`/patients/${a.patientId}`} className="text-sm font-semibold text-brand-300 hover:underline">Dossier du patient</Link>
         </div>
         {a.reason && <p className="text-sm"><span className="text-muted">Motif :</span> {a.reason}</p>}
+        {nights.rooms.length > 0 && <p className="text-sm"><span className="text-muted">Nuits {active ? "à ce jour" : "facturées"} :</span> <strong>{nights.total}</strong> — {nights.rooms.map((x) => `${x.room.code} : ${x.nights} × ${x.room.pricePerNight ? `${x.room.pricePerNight.toString()} ${x.room.currency}` : "tarif général"}`).join(" ; ")}{active && " (facturées à la sortie)"}</p>}
         {edit && <AssignBed id={a.id} beds={beds} current={!!current} />}
         {active && can(actor, "hospitalization", "validate") && (
           <div className="border-t border-white/10 pt-4">

@@ -38,10 +38,13 @@ export async function dischargeAction(id: string, _: ActionState, fd: FormData):
   return runAction(async () => { await hosp.discharge(await actionActor(), id, str(fd, "notes")); refresh(id); return "Sortie enregistrée. Le lit est libéré."; });
 }
 export async function stayChargeAction(id: string, _: ActionState): Promise<ActionState> {
-  return runAction(async () => { const c = await hosp.updateStayCharge(await actionActor(), id); refresh(id); return c ? "Frais de séjour mis à jour sur le compte du patient." : "Aucun tarif d'hospitalisation n'est configuré : rien n'a été facturé."; });
+  return runAction(async () => { const c = await hosp.updateStayCharge(await actionActor(), id); refresh(id); return c.length ? `Frais de séjour mis à jour : ${c.map((x) => x.description).join(" ; ")}.` : "Aucun prix de chambre ni tarif d'hospitalisation : rien n'a été facturé."; });
 }
 export async function roomAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => { await hosp.createRoom(await actionActor(), { code: str(fd, "code"), name: str(fd, "name"), category: str(fd, "category"), departmentId: str(fd, "departmentId") }); revalidatePath("/hospitalisation/chambres"); return "Chambre créée."; });
+  return runAction(async () => { await hosp.createRoom(await actionActor(), { code: str(fd, "code"), name: str(fd, "name"), category: str(fd, "category"), departmentId: str(fd, "departmentId"), pricePerNight: str(fd, "pricePerNight"), currency: str(fd, "currency") }); revalidatePath("/hospitalisation/chambres"); return "Chambre créée."; });
+}
+export async function roomPriceAction(roomId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { const r = await hosp.setRoomPrice(await actionActor(), roomId, { pricePerNight: str(fd, "pricePerNight"), currency: str(fd, "currency") }); revalidatePath("/hospitalisation/chambres"); return r.pricePerNight ? `Prix enregistré : ${r.pricePerNight.toString()} ${r.currency} par nuit.` : "Prix retiré : le tarif général d'hospitalisation s'applique."; });
 }
 export async function bedAction(roomId: string, _: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => { await hosp.addBed(await actionActor(), roomId, str(fd, "code") ?? ""); revalidatePath("/hospitalisation/chambres"); return "Lit ajouté."; });
