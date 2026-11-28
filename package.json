@@ -16,7 +16,8 @@
     "test:db": "prisma migrate deploy && node --test tests/db/*.test.mjs",
     "test": "./scripts/test-services.sh",
     "test:e2e": "./scripts/e2e.sh",
-    "demo:seed": "tsx scripts/seed-demo.ts",
+    "demo:seed": "tsx scripts/demo-cdc.ts",
+    "backup": "bash scripts/sauvegarde.sh",
     "postinstall": "prisma generate",
     "vercel-build": "bash scripts/vercel-build.sh"
   },
@@ -39,7 +40,7 @@
   "dependencies": {
     "@prisma/client": "6.19.3",
     "lucide-react": "1.68.0",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "pdfkit": "0.20.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",

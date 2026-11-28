@@ -12,8 +12,12 @@ psql "$DATABASE_URL" -q -c "INSERT INTO \"Setting\" (key, value, \"updatedAt\") 
 # Instance de démonstration (base séparée) pour le test du mode démo
 export DEMO_DATABASE_URL="${E2E_DEMO_DATABASE_URL:-postgresql://cmdpro:cmdpro_dev@localhost:5432/cmdpro_demo_e2e}"
 DEMO_NAME="${DEMO_DATABASE_URL##*/}"
-psql "${DEMO_DATABASE_URL%/*}/postgres" -q -c "DROP DATABASE IF EXISTS \"$DEMO_NAME\" WITH (FORCE);" -c "CREATE DATABASE \"$DEMO_NAME\";"
+# La démonstration (§13, ~1 min à générer) est gardée d'une exécution à l'autre ; E2E_DEMO_FRESH=1 la régénère.
+if [ "${E2E_DEMO_FRESH:-}" = "1" ] || ! psql "${DEMO_DATABASE_URL%/*}/postgres" -tAc "SELECT 1 FROM pg_database WHERE datname='$DEMO_NAME'" | grep -q 1; then
+  psql "${DEMO_DATABASE_URL%/*}/postgres" -q -c "DROP DATABASE IF EXISTS \"$DEMO_NAME\" WITH (FORCE);" -c "CREATE DATABASE \"$DEMO_NAME\";"
+fi
 DATABASE_URL="$DEMO_DATABASE_URL" npx prisma migrate deploy >/dev/null
-DATABASE_URL="$DEMO_DATABASE_URL" CMDPRO_DEMO=1 npx tsx scripts/seed-demo.ts >/dev/null
+DATABASE_URL="$DEMO_DATABASE_URL" CMDPRO_DATABASE_URL="$DEMO_DATABASE_URL" npx tsx scripts/seed.ts >/dev/null
+DATABASE_URL="$DEMO_DATABASE_URL" CMDPRO_DATABASE_URL="$DEMO_DATABASE_URL" CMDPRO_DEMO=1 npx tsx scripts/demo-cdc.ts >/dev/null
 npx next build >/dev/null
 node --import tsx --test --test-concurrency=1 ${@:-tests/e2e/*.test.ts}

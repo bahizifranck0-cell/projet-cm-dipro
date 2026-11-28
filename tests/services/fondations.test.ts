@@ -9,7 +9,9 @@ import { actorWithRole, freshSeed } from "../helpers";
 
 type A = Awaited<ReturnType<typeof actorWithRole>>;
 let secr: A, doctor: A, cashier: A, labm: A, pharm: A, rh: A, admin: A;
-const EXCLUDED = ["SyncOutbox", "SyncState", "SyncConflict", "Session", "Sequence", "_prisma_migrations"];
+const EXCLUDED = ["SyncOutbox", "SyncState", "SyncConflict", "Session", "Sequence", "_prisma_migrations", "DemoSnapshot"];
+// Fichiers (PDF) : colonnes de traçabilité, mais hors file d'envoi (trop lourds, synchronisés à part)
+const NO_TRIGGER = ["StoredFile"];
 
 before(async () => {
   await freshSeed();
@@ -27,7 +29,7 @@ test("chaque table métier a ses colonnes de traçabilité et alimente la file d
   const missing: string[] = [];
   for (const t of business) {
     for (const c of ["createdAt", "updatedAt", "createdById", "origin"]) if (!cols.some((x) => x.t === t && x.c === c)) missing.push(`${t}.${c}`);
-    if (!triggers.some((x) => x.t === t)) missing.push(`${t} (trigger sync_capture)`);
+    if (!NO_TRIGGER.includes(t) && !triggers.some((x) => x.t === t)) missing.push(`${t} (trigger sync_capture)`);
   }
   assert.deepEqual(missing, [], "une nouvelle table doit avoir les colonnes et le trigger de synchronisation");
 });

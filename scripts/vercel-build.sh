@@ -48,7 +48,7 @@ CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/boo
 echo "▶ Cahier du patient : rattrapage des données antérieures (une seule fois)"
 CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/backfill-timeline.ts
 if [ "${CMDPRO_DEMO:-}" = "1" ]; then
-  echo "▶ Comptes et données de démonstration"; CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/seed-demo.ts
+  echo "▶ Données de démonstration du cahier des charges (une seule fois ; instantané pour la remise à zéro)"; CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/demo-cdc.ts
 fi
 echo "▶ Compilation"
 npx next build

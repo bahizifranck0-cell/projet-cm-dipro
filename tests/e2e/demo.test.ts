@@ -19,11 +19,30 @@ test("connexion de démonstration en un clic, données marquées fictives", asyn
   await p.goto(`${BASE}/connexion`);
   await p.getByRole("heading", { name: "Démonstration — données fictives" }).waitFor();
   await p.getByText(/Autres profils/).click(); // liste dépliable
-  for (const r of ["Médecin dentiste", "Caissier", "Responsable laboratoire"]) await p.getByText(r).waitFor();
-  await p.getByRole("button", { name: /Finance \/ Comptabilité/ }).click();
+  for (const r of ["Pédiatre", "Gynécologue", "Caissière principale (grande caisse)", "Laborantine (banque de sang)"]) await p.getByText(r).waitFor();
+  await p.getByRole("button", { name: /Directeur général/ }).first().click();
   await p.waitForURL(`${BASE}/`);
   await p.getByText("Démonstration : toutes les données sont fictives.").waitFor();
-  await p.goto(`${BASE}/finance`);
-  await p.getByText(/Encaissement REC-/).first().waitFor();
+  // §13 : 3 mois d'historique, 10 lits en 4 chambres, entreprises sous convention
+  await p.goto(`${BASE}/direction`);
+  await p.getByRole("region", { name: "Évolution sur 12 mois" }).getByText("Recettes (équivalent USD)").waitFor();
+  await p.goto(`${BASE}/hospitalisation/chambres`);
+  for (const c of ["CH1 — Chambre 1", "CH4 — Chambre 4"]) await p.getByText(c).first().waitFor();
+  await p.goto(`${BASE}/entreprises`);
+  await p.getByText("Brasserie du Lac (fictive)").waitFor();
   assert.ok(true);
 });
+
+test("l'administrateur remet la démonstration à zéro", async () => {
+  const p = await browser.newPage();
+  await p.goto(`${BASE}/connexion`);
+  await p.getByRole("button", { name: /Administrateur/ }).first().click();
+  await p.waitForURL(`${BASE}/`);
+  await p.goto(`${BASE}/parametres/demo`);
+  await p.getByText(/État d'origine enregistré le/).waitFor();
+  await p.getByRole("button", { name: "Remettre la démonstration à zéro" }).click();
+  await p.getByRole("dialog").getByRole("button", { name: "Remettre à zéro" }).click();
+  await p.waitForURL(/\/connexion/);
+  await p.getByRole("heading", { name: "Démonstration — données fictives" }).waitFor();
+});
+

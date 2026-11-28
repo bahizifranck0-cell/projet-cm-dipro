@@ -35,6 +35,7 @@ export function navFor(actor: Actor, counts: Record<string, number> = {}): NavIt
     { href: "/utilisateurs", label: "Utilisateurs", icon: "Users", section: "admin", show: actor.isSuperAdmin },
     { href: "/parametres/roles", label: "Rôles et permissions", icon: "ShieldCheck", section: "admin", show: actor.isSuperAdmin },
     { href: "/parametres/general", label: "Paramètres généraux", icon: "Settings", section: "admin", show: can(actor, "settings", "view") },
+    { href: "/parametres/demo", label: "Démonstration (remise à zéro)", short: "Démo", icon: "Settings", section: "admin", show: actor.isSuperAdmin && process.env.CMDPRO_DEMO === "1" },
     { href: "/parametres/specialites", label: "Spécialités médicales", icon: "HeartPulse", section: "admin", show: can(actor, "settings", "view") },
     { href: "/parametres/formulaires", label: "Formulaires de maternité", icon: "Baby", section: "admin", show: can(actor, "settings", "view") },
     { href: "/parametres/departements", label: "Départements", icon: "Building2", section: "admin", show: can(actor, "settings", "view") },

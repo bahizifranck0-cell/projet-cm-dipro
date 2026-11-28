@@ -1,0 +1,8 @@
+node_modules
+.next
+.git
+test-results
+storage
+sauvegardes
+.env
+*.log

@@ -1,0 +1,55 @@
+# CMD Pro sur le serveur local de la clinique (§4) : base PostgreSQL, application, sauvegarde nocturne.
+# Démarrer :   docker compose up -d --build        (voir README, section « Serveur local »)
+# Après une coupure de courant, tout redémarre seul (« restart: unless-stopped »).
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cmdpro
+      POSTGRES_USER: cmdpro
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Renseignez DB_PASSWORD dans le fichier .env}
+    volumes:
+      - donnees:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cmdpro -d cmdpro"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cmdpro:${DB_PASSWORD}@db:5432/cmdpro
+      STORAGE_DRIVER: database          # documents PDF et photos dans la base : une seule chose à sauvegarder
+      CMDPRO_ORIGIN: local              # serveur de référence de la clinique (synchronisation)
+      CMDPRO_ADMIN_USERNAME: ${CMDPRO_ADMIN_USERNAME:-}
+      CMDPRO_ADMIN_PASSWORD: ${CMDPRO_ADMIN_PASSWORD:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      CMDPRO_DEMO: ${CMDPRO_DEMO:-0}
+    ports:
+      - "${PORT:-3000}:3000"
+
+  sauvegarde:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cmdpro:${DB_PASSWORD}@db:5432/cmdpro
+      BACKUP_DIR: /sauvegardes
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      BACKUP_HOUR: ${BACKUP_HOUR:-02}
+    volumes:
+      - ./scripts/sauvegarde.sh:/sauvegarde.sh:ro
+      - ${BACKUP_DIR:-./sauvegardes}:/sauvegardes   # chemin du disque externe
+    # Chaque nuit à BACKUP_HOUR heures (heure du serveur)
+    entrypoint: ["bash", "-c", "while true; do if [ \"$$(date +%H)\" = \"$$BACKUP_HOUR\" ]; then bash /sauvegarde.sh; sleep 3600; fi; sleep 300; done"]
+
+volumes:
+  donnees:

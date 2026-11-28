@@ -2,7 +2,7 @@ import PDFDocument from "pdfkit";
 import path from "node:path";
 
 // Mise en page commune des documents officiels CMD Pro (logo officiel, références, pagination).
-const LOGO = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "public/brand/logo-cmdpro-document.png");
+const LOGO = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "public/brand/logo-cmdpro-document.jpg");
 const BLUE = "#0f3fa3", GREY = "#555555", LINE = "#c9d6ee";
 export const HOSPITAL = { name: "Centre Médical Dieu est Fidélité", short: "CMD Pro", city: "Goma — République démocratique du Congo" };
 

@@ -1413,6 +1413,7 @@ model Charge {
   updatedAt DateTime @default(now()) @updatedAt
   origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
 
+  @@index([companyId, invoiceId])
   @@index([patientId, status])
   @@index([invoiceId])
 }
@@ -2205,4 +2206,14 @@ model ConsultationAddendum {
   origin      String   @default("online")
 
   @@index([consultationId])
+}
+
+// Instantané des données de démonstration (§13) : une ligne par table, pour la remise à zéro par l'administrateur.
+model DemoSnapshot {
+  table   String
+  part    Int // découpage par paquets de lignes (limite de taille d'une valeur JSON)
+  rows    Json
+  takenAt DateTime @default(now())
+
+  @@id([table, part])
 }

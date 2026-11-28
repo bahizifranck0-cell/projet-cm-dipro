@@ -77,7 +77,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           {Object.keys(fi.byService).length === 0 ? <p className="text-sm text-muted">Aucun encaissement.</p> : <ul className="space-y-1 text-sm">{Object.entries(fi.byService).map(([k, v]) => <li key={k} className="flex justify-between gap-2"><span>{k}</span><span className="tabular-nums">{Object.entries(v).map(([c, x]) => fmtMoney(x, c as "USD")).join(" · ")}</span></li>)}</ul>}</Card>
         <Card><h3 className="mb-2 font-semibold">Solde de chaque caisse</h3>
           <ul className="space-y-1 text-sm">{fi.registers.map((r) => <li key={r.register} className="flex justify-between gap-2"><span>{REGISTER_LABEL[r.register]}</span><span className="tabular-nums">{r.rows.filter((x) => x.open).map((x) => fmtMoney(x.balance, x.currency)).join(" · ") || "fermée"}</span></li>)}</ul>
-          {fi.variances.length > 0 && <p className="mt-2 text-sm text-[#ffd0d5]">Écarts de caisse : {fi.variances.map((v) => `${REGISTER_LABEL[v.register]} ${fmtMoney(v.difference ?? 0, v.currency)}`).join(" ; ")}</p>}</Card>
+          {fi.variances.length > 0 && <p className="mt-2 text-sm text-[#ffd0d5]">Écarts de caisse sur la période : {Object.entries(fi.variances.reduce((acc, v) => { const k = `${v.register}|${v.currency}`; acc[k] = { n: (acc[k]?.n ?? 0) + 1, sum: (acc[k]?.sum ?? 0) + Number(v.difference ?? 0) }; return acc; }, {} as Record<string, { n: number; sum: number }>)).map(([k, x]) => { const [r, c] = k.split("|"); return `${REGISTER_LABEL[r as "MAIN"]} : ${x.n} clôture${x.n > 1 ? "s" : ""}, net ${x.sum >= 0 ? "+" : ""}${fmtMoney(x.sum, c as "USD")}`; }).join(" ; ")}</p>}</Card>
       </div>
     </Section>
 

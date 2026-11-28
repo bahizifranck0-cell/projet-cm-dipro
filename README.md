@@ -1,85 +1,154 @@
 # CMD Pro
 
-Logiciel de gestion hospitalière du Centre Médical Dieu est Fidélité (Goma).
+Logiciel de gestion hospitalière du **Centre Médical Dieu est Fidélité** (Goma, RDC), conforme au cahier des charges
+`docs/CAHIER-DES-CHARGES-CMD-PRO.md`. Interface et messages en français, montants en USD et CDF.
 
-Technologies : Next.js 16, React 19, PostgreSQL 16, Prisma 6, TypeScript, Tailwind CSS 4.
+Technologies : Next.js 16 (écrans + serveur), React 19, PostgreSQL 16, Prisma 6, TypeScript strict, Zod, Tailwind CSS 4.
 
-## Installation sur le serveur de l'hôpital
+- **Démonstration en ligne :** https://projet-cm-dipro.vercel.app
+- **Plan de réalisation et état de chaque étape :** `docs/PLAN-CAHIER-DES-CHARGES.md`
 
-Prérequis : Node.js 22 ou plus récent, PostgreSQL 16.
+---
 
-```bash
-# 1. Base de données (une fois)
-sudo -u postgres psql -c "CREATE ROLE cmdpro LOGIN PASSWORD 'mot-de-passe-solide';"
-sudo -u postgres psql -c "CREATE DATABASE cmdpro OWNER cmdpro;"
+## 1. Ce que fait le logiciel
 
-# 2. Configuration
-cp .env.example .env        # puis renseigner DATABASE_URL et STORAGE_DIR
-
-# 3. Installation
-npm ci
-npm run db:migrate          # crée les tables et les protections
-npm run db:seed             # permissions, rôles du cahier des charges, paiement « Espèces »
-npm run admin:create        # crée le premier Super Administrateur (questions interactives)
-
-# 4. Démarrage
-npm run build
-npm start                   # http://adresse-du-serveur:3000
-```
-
-### Mise à jour d'une installation existante
-
-Toujours dans cet ordre, pour ne jamais perdre de données :
-
-```bash
-pg_dump -Fc cmdpro > sauvegarde-$(date +%F).dump   # 1. sauvegarde de la base
-cp -r "$STORAGE_DIR" sauvegarde-fichiers-$(date +%F) # 2. sauvegarde des documents et photos
-git pull                                             # 3. nouvelle version
-npm ci
-npm run db:migrate                                   # 4. migrations (ajouts contrôlés, testés au préalable)
-npm run build && redémarrer le service               # 5. redémarrage
-```
-
-Ne jamais démarrer une nouvelle version du logiciel avant d'avoir appliqué ses migrations.
-
-Variables d'environnement :
-
-| Variable | Rôle |
+| Module | Points clés |
 |---|---|
-| `DATABASE_URL` | Base réelle de l'hôpital |
-| `STORAGE_DIR` | Dossier privé des photos et documents (à inclure dans les sauvegardes) |
-| `CMDPRO_DEMO_URL` | Lien affiché sur la page de connexion vers l'instance de démonstration |
-| `COOKIE_SECURE` | `false` uniquement si le serveur n'est pas encore en HTTPS |
+| Patients et cahier | Dossier unique (anti-doublon), groupe sanguin, allergies, archivage (jamais de suppression), **cahier du patient** chronologique alimenté par tous les modules, filtré selon le rôle, exportable en PDF |
+| Réception | Arrivées, orientation, **consultation payée d'avance** à la petite caisse réception, **bon de prise en charge** d'une entreprise |
+| Médecins | Consultation, constantes, diagnostic, ordonnance (quantités, alerte d'allergie), analyses, hospitalisation, **complément signé** après clôture |
+| Laboratoire | Demandé → prélevé → résultat → validé ; **Normal / Anormal / Critique** (alerte immédiate au médecin) ; **banque de sang** (poches, compatibilité, transfusion au cahier) |
+| Pharmacie | File des ordonnances, **stock par lot** (péremption, prix d'achat et de vente), sortie par le lot qui périme en premier, alertes stock bas et péremption, encaissement à la petite caisse pharmacie |
+| Lits | 4 chambres / 10 lits en démo, **prix par nuit selon la chambre**, nuits facturées à la sortie, sortie bloquée tant que non réglée (sauf crédit du directeur ou entreprise) |
+| Caisses | **3 caisses** (réception, pharmacie, grande caisse), sessions par devise, billetage, versements confirmés, aucune sortie à la main, corrections par mouvement inverse, mobile money avec référence |
+| Dépenses | Saisies par la grande caisse, **approuvées par le directeur**, payées par la grande caisse ; salaires du mois depuis les bulletins de paie |
+| Entreprises | Conventions, bons, relevé mensuel PDF facturé à l'entreprise, paiements à la grande caisse, créances |
+| Tableaux de bord | Un par service + **tableau du directeur** (période, service, comparaison, alertes, décisions, évolution sur 12 mois) |
+| Rapports | Les 9 rapports du cahier des charges en **PDF et CSV** (Excel), chacun réservé au service concerné |
+| Synchronisation | Chaque écriture alimente la file `SyncOutbox` dans la même transaction (préparation du serveur local ↔ en ligne) |
 
-Aucune donnée fictive n'est jamais créée dans la base réelle. Aucun mot de passe par défaut n'existe.
+Rien n'est supprimé : paiements, mouvements de caisse et de stock, cahier, constantes, compléments sont **inaltérables**
+(protégés par la base elle-même). Une erreur se corrige par une écriture inverse.
 
-## Instance de démonstration (base séparée)
+---
+
+## 2. Démonstration en ligne (Vercel + Supabase)
+
+### Comptes de démonstration — mot de passe commun : `Demo2026cmd`
+
+| Identifiant | Rôle |
+|---|---|
+| `demo.dg` | Directeur général (tableau du directeur, approbations, taux de change) |
+| `demo.admin` | Administrateur système (comptes, paramètres, **remise à zéro de la démo**) |
+| `demo.accueil` | Réceptionniste (petite caisse réception) |
+| `demo.medecin`, `demo.pediatre`, `demo.gyneco` | Médecins |
+| `demo.labo` | Laborantine (et banque de sang) |
+| `demo.pharmacie` | Pharmacien (petite caisse pharmacie) |
+| `demo.caisse` | Caissière principale (grande caisse) |
+| `demo.finance`, `demo.hospit`, `demo.infirmier`, `demo.secretaire`, `demo.rh` | Autres profils |
+
+Toutes les données sont **fictives** : 26 patients avec 3 mois d'historique, 10 lits en 4 chambres, 30 médicaments avec lots,
+15 analyses, 2 entreprises sous convention, caisses et dépenses sur 3 mois. Sur la page de connexion, un clic suffit pour entrer
+avec chaque profil.
+
+**Remettre la démo à zéro** (avant ou après une présentation) : se connecter en `demo.admin` → menu *Démonstration (remise à zéro)*.
+Les opérations faites pendant la démo sont effacées et l'état d'origine est rechargé en quelques secondes ; les vrais comptes
+administrateur sont conservés.
+
+### Avant une présentation
+
+1. **Réactiver la base Supabase** (offre gratuite : mise en pause après 7 jours sans activité) :
+   supabase.com → votre projet → bouton **Restore project** / *Resume*. Attendre l'état « Active » (1 à 2 minutes).
+2. **Ouvrir l'application** https://projet-cm-dipro.vercel.app quelques minutes avant, pour la « réveiller ».
+3. Si un déploiement a échoué pendant la pause de Supabase : Vercel → projet → *Deployments* → ⋯ → **Redeploy**.
+
+### Réglages Vercel (Settings → Environment Variables)
+
+| Variable | Valeur |
+|---|---|
+| `POSTGRES_PRISMA_URL` / `POSTGRES_URL_NON_POOLING` | fournies automatiquement par l'intégration Supabase de Vercel |
+| `STORAGE_DRIVER` | `database` (documents PDF et photos dans la base) |
+| `CMDPRO_DEMO` | `1` sur l'instance de démonstration |
+| `CMDPRO_ADMIN_USERNAME` / `CMDPRO_ADMIN_PASSWORD` | premier Super Administrateur réel (créé une seule fois, mot de passe à changer à la 1re connexion) |
+
+La construction (`scripts/vercel-build.sh`) applique les migrations, les rôles, crée le premier administrateur s'il n'existe pas,
+puis — en démo seulement — génère une fois les données du §13 et leur instantané.
+
+---
+
+## 3. Serveur local de la clinique (Docker Compose)
+
+Le serveur local est la référence : le personnel y travaille par le réseau interne, **avec ou sans internet**.
 
 ```bash
-createdb cmdpro_demo                                   # le nom DOIT contenir « demo »
-DATABASE_URL=…/cmdpro_demo npm run db:migrate
-DATABASE_URL=…/cmdpro_demo CMDPRO_DEMO=1 npm run demo:seed
-DATABASE_URL=…/cmdpro_demo CMDPRO_DEMO=1 npm start -- -p 3001
+# 1. Préparer la configuration (une fois)
+cat > .env <<'FIN'
+DB_PASSWORD=un-mot-de-passe-long-et-solide
+CMDPRO_ADMIN_USERNAME=admin
+CMDPRO_ADMIN_PASSWORD=Mot-de-passe-provisoire-2026
+BACKUP_DIR=/media/disque-externe/cmdpro      # disque externe pour les sauvegardes
+BACKUP_HOUR=02                               # heure de la sauvegarde nocturne
+FIN
+
+# 2. Démarrer (construit l'image, crée la base, applique les migrations)
+docker compose up -d --build
+
+# 3. Ouvrir http://adresse-du-serveur:3000 et se connecter avec CMDPRO_ADMIN_USERNAME
 ```
 
-Sur l'instance réelle, renseigner `CMDPRO_DEMO_URL` pour afficher le lien vers la démo. Les comptes de démonstration n'existent que dans la base de démo.
+- Après une coupure de courant, tout **redémarre seul** ; chaque opération est une transaction : rien n'est enregistré à moitié.
+- **Sauvegarde nocturne** automatique (service `sauvegarde`) : un fichier `cmdpro-AAAA-MM-JJ.dump` par nuit, gardé 30 jours ;
+  la date de la dernière sauvegarde s'affiche sur le tableau de bord de l'administrateur.
+- Sauvegarde immédiate : `docker compose exec sauvegarde bash /sauvegarde.sh`
+- **Restaurer** une sauvegarde (base vide) :
+  `docker compose exec -T db pg_restore -U cmdpro -d cmdpro --clean --if-exists < /chemin/cmdpro-AAAA-MM-JJ.dump`
+- **Mise à jour** : sauvegarde d'abord, puis `git pull && docker compose up -d --build` (les migrations s'appliquent au démarrage).
 
-## Tests
+### Installation sans Docker
+
+Prérequis : Node.js 22, PostgreSQL 16.
+
+```bash
+cp .env.example .env            # renseigner DATABASE_URL ; STORAGE_DRIVER=database conseillé
+npm ci
+npm run db:migrate              # tables et protections
+npm run db:seed                 # permissions, rôles, moyens de paiement
+npm run admin:create            # premier Super Administrateur (questions)
+npm run build && npm start      # http://adresse-du-serveur:3000
+npm run backup                  # sauvegarde (à planifier chaque nuit, ex. cron)
+```
+
+---
+
+## 4. Tests
 
 ```bash
 npm run typecheck
-npm test            # tests unitaires et services (base *_test recréée par scripts/test-db-reset.sh)
-npm run test:db     # protections de la base
-npm run test:e2e    # parcours complets dans un vrai navigateur
+npm test            # règles métier et droits : 130 tests, chaque fichier sur une base *_test vierge
+npm run test:db     # protections de la base (inaltérabilité, contraintes)
+npm run test:e2e    # parcours complets dans un vrai navigateur (ordinateur, tablette, téléphone, accessibilité)
 ```
 
 Les scripts de test refusent toute base dont le nom ne se termine pas par `_test`.
 
-## Documentation
+---
 
-- `docs/PHASE-01-AUDIT.md` — audit initial et décisions
-- `docs/PHASE-02-ARCHITECTURE.md` — architecture et modèle de données
-- `docs/PHASE-03-ACCES.md` — connexion, utilisateurs, rôles et permissions
-- `docs/PHASE-04-DESIGN.md` — design system, navigation responsive, accessibilité
-- `docs/PHASE-05-PATIENTS.md` — dossiers patients, anti-doublons, réception
-- `docs/RAPPORT-FINAL.md` — **rapport final : modules, sécurité, tests, points à confirmer**
+## 5. Organisation du code
+
+| Dossier | Contenu |
+|---|---|
+| `src/server/services/` | Règles métier, un fichier par module (contrôle des droits à chaque appel, transactions) |
+| `src/app/(app)/` | Écrans et actions serveur |
+| `src/components/` | Composants d'interface |
+| `prisma/schema.prisma`, `prisma/migrations/` | Modèle de données et migrations versionnées (avec retour arrière `down.sql`) |
+| `scripts/` | Construction, données de base, démonstration (`demo-cdc.ts`), sauvegarde, tests |
+| `tests/services/`, `tests/e2e/` | Tests des règles métier et tests navigateur |
+| `docs/` | Cahier des charges, plan, documents de phase, rapport final |
+
+## 6. Points encore ouverts
+
+- Envoi de la file de synchronisation vers le serveur en ligne (la file est alimentée ; le processus d'envoi reste à activer).
+- Hébergeur de production en RDC (à choisir après avis juridique, Code du numérique 2023).
+- Vrais services, tarifs, lits et produits de la clinique : à saisir à la place des données fictives.
+- Les dépendances de l'outil de migration Prisma signalent des alertes de sécurité (outil utilisé seulement au déploiement) ;
+  leur correction demande une mise à jour majeure de Prisma, à planifier.
