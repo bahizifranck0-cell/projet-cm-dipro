@@ -8,6 +8,7 @@ import { financialClearance } from "./clearance";
 import { notifyPermission } from "./notifications";
 import { activeForm, validateFormData, type FormField } from "./specialties";
 import { opt, parse, req } from "./validation";
+import { addTimelineEntry } from "./timeline";
 
 export const ADMISSION_TYPE: Record<AdmissionType, string> = { EMERGENCY: "Urgence", HOSPITALIZATION: "Hospitalisation", MATERNITY: "Maternité" };
 
@@ -63,7 +64,9 @@ export async function admit(actor: Actor, raw: unknown) {
     const v = visit ?? await tx.visit.create({ data: { patientId: d.patientId, reason: d.reason ?? ADMISSION_TYPE[d.type], registeredById: actor.userId, priority: d.type === "EMERGENCY" } });
     const a = await tx.admission.create({ data: { patientId: d.patientId, visitId: v.id, type: d.type, reason: d.reason, admittedById: actor.userId, decidedByDoctorId: actor.employeeId } });
     await tx.visit.update({ where: { id: v.id }, data: { status: "ADMITTED" } });
-    if (d.bedId) await placeInBed(tx, a.id, d.bedId, actor.userId);
+    const bed = d.bedId ? await placeInBed(tx, a.id, d.bedId, actor.userId) : null;
+    await addTimelineEntry(tx, { patientId: d.patientId, type: "ADMISSION", summary: `Admission (${ADMISSION_TYPE[d.type].toLowerCase()})${d.reason ? ` — ${d.reason.slice(0, 150)}` : ""}`, refType: "Admission", refId: a.id, actor, visitId: v.id, admissionId: a.id, department: "Urgences et hospitalisation" });
+    if (bed) await addTimelineEntry(tx, { patientId: d.patientId, type: "BED", summary: `Lit attribué : ${bed}`, refType: "Admission", refId: a.id, actor, visitId: v.id, admissionId: a.id, department: "Urgences et hospitalisation" });
     await audit(actor, { action: "ADMIT", module: "hospitalization", entityType: "Admission", entityId: a.id, details: { patientId: d.patientId, type: d.type, bedId: d.bedId ?? null } }, tx);
     await notifyPermission("hospitalization", "update", { module: "hospitalization", type: "ADMISSION", title: `Nouvelle admission (${ADMISSION_TYPE[d.type]})`, body: d.reason, entityType: "Admission", entityId: a.id, link: `/hospitalisation/${a.id}`, dedupeKey: `adm:${a.id}` }, tx, actor.userId);
     return a;
@@ -82,7 +85,8 @@ async function placeInBed(tx: Prisma.TransactionClient, admissionId: string, bed
     await tx.bed.update({ where: { id: current.bedId }, data: { status: "AVAILABLE" } });
   }
   await tx.bedAssignment.create({ data: { admissionId, bedId, assignedById: userId } });
-  await tx.bed.update({ where: { id: bedId }, data: { status: "OCCUPIED" } });
+  const b = await tx.bed.update({ where: { id: bedId }, data: { status: "OCCUPIED" }, include: { room: { select: { name: true } } } });
+  return `${b.room.name} — lit ${b.code}`;
 }
 
 /** Attribution ou transfert de lit (l'historique des mouvements est conservé). */
@@ -91,7 +95,9 @@ export async function assignBed(actor: Actor, admissionId: string, bedId: string
   const a = await db.admission.findUniqueOrThrow({ where: { id: admissionId } });
   if (a.status !== "ACTIVE") throw new ValidationError("Cette admission est terminée.");
   await db.$transaction(async (tx) => {
-    await placeInBed(tx, admissionId, bedId, actor.userId);
+    const hadBed = await tx.bedAssignment.count({ where: { admissionId, endAt: null } });
+    const label = await placeInBed(tx, admissionId, bedId, actor.userId);
+    await addTimelineEntry(tx, { patientId: a.patientId, type: "BED", summary: `${hadBed ? "Changement de lit" : "Lit attribué"} : ${label}`, refType: "Admission", refId: admissionId, actor, visitId: a.visitId, admissionId, department: "Urgences et hospitalisation" });
     await audit(actor, { action: "BED", module: "hospitalization", entityType: "Admission", entityId: admissionId, details: { bedId } }, tx);
   });
 }
@@ -101,9 +107,13 @@ export async function addNote(actor: Actor, admissionId: string, kind: string, c
   if (!content?.trim()) throw new ValidationError("La note est vide.", "content");
   const a = await db.admission.findUniqueOrThrow({ where: { id: admissionId } });
   if (a.status !== "ACTIVE") throw new ValidationError("Cette admission est terminée.");
-  const n = await db.admissionNote.create({ data: { admissionId, authorId: actor.userId, kind: kind?.trim() || "Observation", content: content.trim().slice(0, 5000) } });
-  await audit(actor, { action: "NOTE", module: "hospitalization", entityType: "Admission", entityId: admissionId });
-  return n;
+  const k = kind?.trim() || "Observation";
+  return db.$transaction(async (tx) => {
+    const n = await tx.admissionNote.create({ data: { admissionId, authorId: actor.userId, kind: k, content: content.trim().slice(0, 5000) } });
+    await addTimelineEntry(tx, { patientId: a.patientId, type: /constante/i.test(k) ? "VITAL_SIGNS" : "CONSULTATION", summary: `${k} : ${content.trim().replace(/\s+/g, " ").slice(0, 200)}`, refType: "AdmissionNote", refId: n.id, actor, visitId: a.visitId, admissionId, department: "Urgences et hospitalisation" });
+    await audit(actor, { action: "NOTE", module: "hospitalization", entityType: "Admission", entityId: admissionId }, tx);
+    return n;
+  });
 }
 
 export const MATERNITY_CONTEXTS: { context: FormContext; label: string }[] = [
@@ -118,9 +128,12 @@ export async function addMaternityRecord(actor: Actor, admissionId: string, cont
   const a = await db.admission.findUniqueOrThrow({ where: { id: admissionId } });
   const form = await activeForm(null, context as never);
   const data = { ...validateFormData((form?.fields ?? []) as FormField[], raw), ...(notes?.trim() ? { notes: notes.trim().slice(0, 5000) } : {}) };
-  const r = await db.maternityRecord.create({ data: { patientId: a.patientId, admissionId, context, formTemplateId: form?.id ?? null, data, recordedById: actor.userId } });
-  await audit(actor, { action: "CREATE", module: "hospitalization", entityType: "MaternityRecord", entityId: r.id, details: { context } });
-  return r;
+  return db.$transaction(async (tx) => {
+    const r = await tx.maternityRecord.create({ data: { patientId: a.patientId, admissionId, context, formTemplateId: form?.id ?? null, data, recordedById: actor.userId } });
+    await addTimelineEntry(tx, { patientId: a.patientId, type: "CONSULTATION", summary: `Maternité : ${MATERNITY_CONTEXTS.find((m) => m.context === context)!.label}`, refType: "MaternityRecord", refId: r.id, actor, visitId: a.visitId, admissionId, department: "Maternité" });
+    await audit(actor, { action: "CREATE", module: "hospitalization", entityType: "MaternityRecord", entityId: r.id, details: { context } }, tx);
+    return r;
+  });
 }
 
 /** Nouveau-né : fiche liée à l'accouchement ; un dossier patient propre peut être créé. */
@@ -134,9 +147,13 @@ export async function registerNewborn(actor: Actor, deliveryRecordId: string, ra
     const r = await createPatient(actor, { lastName: delivery.patient.lastName, postName: delivery.patient.postName ?? undefined, firstName: raw.firstName?.trim() || "Nouveau-né", sex: raw.sex === "F" || raw.sex === "M" ? raw.sex : undefined, birthDate: raw.birthDate || new Date().toISOString().slice(0, 10), phone: delivery.patient.phone ?? undefined, address: delivery.patient.address ?? undefined }, { confirmedNotDuplicate: true });
     childPatientId = r.created ? r.patient.id : null;
   }
-  const n = await db.newborn.create({ data: { deliveryRecordId, motherPatientId: delivery.patientId, childPatientId, data: { firstName: raw.firstName ?? null, sex: raw.sex ?? null, notes: raw.notes ?? null } } });
-  await audit(actor, { action: "CREATE", module: "hospitalization", entityType: "Newborn", entityId: n.id, details: { childPatientId } });
-  return n;
+  return db.$transaction(async (tx) => {
+    const n = await tx.newborn.create({ data: { deliveryRecordId, motherPatientId: delivery.patientId, childPatientId, data: { firstName: raw.firstName ?? null, sex: raw.sex ?? null, notes: raw.notes ?? null } } });
+    const who = [raw.firstName?.trim(), raw.sex === "F" ? "fille" : raw.sex === "M" ? "garçon" : null].filter(Boolean).join(", ");
+    await addTimelineEntry(tx, { patientId: delivery.patientId, type: "CONSULTATION", summary: `Naissance enregistrée${who ? ` (${who})` : ""}`, refType: "Newborn", refId: n.id, actor, admissionId: delivery.admissionId, department: "Maternité" });
+    await audit(actor, { action: "CREATE", module: "hospitalization", entityType: "Newborn", entityId: n.id, details: { childPatientId } }, tx);
+    return n;
+  });
 }
 
 /** Frais de séjour : nombre de jours × tarif d'hospitalisation du catalogue (mis à jour, jamais dupliqué). */
@@ -176,6 +193,7 @@ export async function discharge(actor: Actor, admissionId: string, notes?: strin
     if (open) { await tx.bedAssignment.update({ where: { id: open.id }, data: { endAt: new Date() } }); await tx.bed.update({ where: { id: open.bedId }, data: { status: "AVAILABLE" } }); }
     await tx.admission.update({ where: { id: admissionId }, data: { status: "DISCHARGED", dischargedAt: new Date(), dischargedById: actor.userId, dischargeNotes: notes?.trim() || null, dischargeCreditRequestId: credit?.id ?? null } });
     if (a.visitId) await tx.visit.update({ where: { id: a.visitId }, data: { status: "CLOSED", closedAt: new Date() } });
+    await addTimelineEntry(tx, { patientId: a.patientId, type: "DISCHARGE", summary: `Sortie${credit ? " (solde couvert par un crédit du Directeur général)" : ""}${notes?.trim() ? ` — ${notes.trim().slice(0, 150)}` : ""}`, refType: "Admission", refId: admissionId, actor, visitId: a.visitId, admissionId, department: "Urgences et hospitalisation" });
     await audit(actor, { action: "DISCHARGE", module: "hospitalization", entityType: "Admission", entityId: admissionId, details: { creditRequestId: credit?.id ?? null } }, tx);
   });
 }

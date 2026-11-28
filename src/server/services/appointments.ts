@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppointmentStatus, Prisma } from "@prisma/client";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import { assertCan, ValidationError, type Actor } from "../auth/actor";
 import { createPdf, fields as pdfFields, section, paragraph, fmtDate } from "../pdf";
 import { audit } from "./audit";
@@ -10,6 +10,7 @@ import { displayName } from "./patients";
 import { listDoctors } from "./reception";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
+import { addTimelineEntry } from "./timeline";
 
 export const APPT_STATUS: Record<AppointmentStatus, string> = { SCHEDULED: "Prévu", HONORED: "Honoré", MISSED: "Manqué", CANCELLED: "Annulé", RESCHEDULED: "Reporté" };
 
@@ -33,21 +34,37 @@ export async function createAppointment(actor: Actor, raw: unknown) {
   if (!(await listDoctors()).some((x) => x.id === d.doctorId)) throw new ValidationError("Médecin indisponible.", "doctorId");
   const clash = await db.appointment.findFirst({ where: { doctorId: d.doctorId, scheduledAt: d.scheduledAt, status: "SCHEDULED" } });
   if (clash) throw new ValidationError("Ce médecin a déjà un rendez-vous à cette heure-là.", "scheduledAt");
-  const a = await db.appointment.create({ data: { ...d, number: await apptNumber(), createdById: actor.userId, events: { create: { status: "SCHEDULED", byUserId: actor.userId } } } });
-  await audit(actor, { action: "CREATE", module: "appointments", entityType: "Appointment", entityId: a.id, details: { patientId: d.patientId, at: d.scheduledAt.toISOString() } });
+  const number = await apptNumber();
+  const a = await db.$transaction(async (tx) => {
+    const a = await tx.appointment.create({ data: { ...d, number, createdById: actor.userId, events: { create: { status: "SCHEDULED", byUserId: actor.userId } } } });
+    await addTimelineEntry(tx, { patientId: d.patientId, type: "APPOINTMENT", summary: `Rendez-vous ${a.number} pris pour le ${fmtDate(d.scheduledAt)} avec ${await doctorLabel(tx, d.doctorId)}`, refType: "Appointment", refId: a.id, actor });
+    await audit(actor, { action: "CREATE", module: "appointments", entityType: "Appointment", entityId: a.id, details: { patientId: d.patientId, at: d.scheduledAt.toISOString() } }, tx);
+    return a;
+  });
   const u = await userOfEmployee(d.doctorId);
   if (u && u !== actor.userId) await notify([u], { module: "appointments", type: "NEW", title: "Nouveau rendez-vous", body: fmtDate(d.scheduledAt), entityType: "Appointment", entityId: a.id, link: "/rendez-vous", dedupeKey: `appt:${a.id}` });
   await appointmentPdf(actor, a.id);
   return a;
 }
 
-async function change(actor: Actor, id: string, status: AppointmentStatus, reason?: string) {
-  const a = await db.appointment.findUnique({ where: { id } });
-  if (!a) throw new ValidationError("Rendez-vous introuvable.");
-  if (a.status !== "SCHEDULED") throw new ValidationError("Seul un rendez-vous prévu peut être modifié.");
-  await db.appointment.update({ where: { id }, data: { status, events: { create: { status, reason, byUserId: actor.userId } } } });
-  await audit(actor, { action: status, module: "appointments", entityType: "Appointment", entityId: id, details: { reason: reason ?? null } });
-  return a;
+const CHANGE_LABEL: Partial<Record<AppointmentStatus, string>> = { CANCELLED: "annulé", MISSED: "manqué", RESCHEDULED: "reporté" };
+
+async function change(actor: Actor, id: string, status: AppointmentStatus, reason?: string, txArg?: Tx) {
+  const run = async (tx: Tx) => {
+    const a = await tx.appointment.findUnique({ where: { id } });
+    if (!a) throw new ValidationError("Rendez-vous introuvable.");
+    if (a.status !== "SCHEDULED") throw new ValidationError("Seul un rendez-vous prévu peut être modifié.");
+    await tx.appointment.update({ where: { id }, data: { status, events: { create: { status, reason, byUserId: actor.userId } } } });
+    await addTimelineEntry(tx, { patientId: a.patientId, type: "APPOINTMENT", summary: `Rendez-vous ${a.number} ${CHANGE_LABEL[status] ?? APPT_STATUS[status].toLowerCase()}${reason ? ` — ${reason.slice(0, 150)}` : ""}`, refType: "Appointment", refId: id, actor });
+    await audit(actor, { action: status, module: "appointments", entityType: "Appointment", entityId: id, details: { reason: reason ?? null } }, tx);
+    return a;
+  };
+  return txArg ? run(txArg) : db.$transaction(run);
+}
+
+async function doctorLabel(tx: Tx, employeeId: string) {
+  const e = await tx.employee.findUnique({ where: { id: employeeId }, select: { firstName: true, lastName: true } });
+  return e ? `Dr ${e.lastName.toUpperCase()} ${e.firstName}` : "le médecin";
 }
 
 export async function cancelAppointment(actor: Actor, id: string, reason: string) {
@@ -62,12 +79,17 @@ export async function markMissed(actor: Actor, id: string) { assertCan(actor, "a
 export async function rescheduleAppointment(actor: Actor, id: string, raw: { scheduledAt: string; reason?: string }) {
   assertCan(actor, "appointments", "update");
   const scheduledAt = parse(when, raw.scheduledAt);
-  const old = await change(actor, id, "RESCHEDULED", raw.reason?.trim() || "Report");
-  const a = await db.appointment.create({
-    data: { number: await apptNumber(), patientId: old.patientId, doctorId: old.doctorId, specialtyId: old.specialtyId, departmentId: old.departmentId, consultationId: old.consultationId,
-      scheduledAt, reason: old.reason, notes: old.notes, createdById: actor.userId, rescheduledFromId: old.id, events: { create: { status: "SCHEDULED", reason: "Report", byUserId: actor.userId } } },
+  const number = await apptNumber();
+  const a = await db.$transaction(async (tx) => {
+    const old = await change(actor, id, "RESCHEDULED", raw.reason?.trim() || "Report", tx);
+    const a = await tx.appointment.create({
+      data: { number, patientId: old.patientId, doctorId: old.doctorId, specialtyId: old.specialtyId, departmentId: old.departmentId, consultationId: old.consultationId,
+        scheduledAt, reason: old.reason, notes: old.notes, createdById: actor.userId, rescheduledFromId: old.id, events: { create: { status: "SCHEDULED", reason: "Report", byUserId: actor.userId } } },
+    });
+    await addTimelineEntry(tx, { patientId: old.patientId, type: "APPOINTMENT", summary: `Rendez-vous ${a.number} : nouvelle date le ${fmtDate(scheduledAt)} (report de ${old.number})`, refType: "Appointment", refId: a.id, actor });
+    await audit(actor, { action: "CREATE", module: "appointments", entityType: "Appointment", entityId: a.id, details: { rescheduledFrom: old.number } }, tx);
+    return a;
   });
-  await audit(actor, { action: "CREATE", module: "appointments", entityType: "Appointment", entityId: a.id, details: { rescheduledFrom: old.number } });
   await appointmentPdf(actor, a.id);
   return a;
 }

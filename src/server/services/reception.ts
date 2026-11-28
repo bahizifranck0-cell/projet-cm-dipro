@@ -5,6 +5,8 @@ import { assertCan, can, ForbiddenError, ValidationError, type Actor } from "../
 import { todayBounds } from "@/lib/normalize";
 import { audit } from "./audit";
 import { opt, parse } from "./validation";
+import { addTimelineEntry } from "./timeline";
+import type { Tx } from "../db";
 
 export const OPEN_STATUSES: VisitStatus[] = ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"];
 
@@ -53,10 +55,15 @@ export async function registerArrival(actor: Actor, patientId: string, raw: unkn
           status: d.departmentId || d.doctorId ? "ORIENTED" : "WAITING",
         },
       });
-      if (appt) await tx.appointment.update({ where: { id: appt.id }, data: { status: "HONORED", events: { create: { status: "HONORED", byUserId: actor.userId } } } });
+      if (appt) {
+        await tx.appointment.update({ where: { id: appt.id }, data: { status: "HONORED", events: { create: { status: "HONORED", byUserId: actor.userId } } } });
+        await addTimelineEntry(tx, { patientId, type: "APPOINTMENT", summary: `Rendez-vous ${appt.number} honoré`, refType: "Appointment", refId: appt.id, actor, visitId: v.id });
+      }
+      const to = await orientationLabel(tx, d.departmentId, d.doctorId);
+      await addTimelineEntry(tx, { patientId, type: "VISIT", summary: `Arrivée${d.priority ? " (urgence)" : ""}${to ? ` — orienté vers ${to}` : " — en attente d'orientation"}`, refType: "Visit", refId: v.id, actor, visitId: v.id, department: "Réception" });
+      await audit(actor, { action: "ARRIVAL", module: "reception", entityType: "Visit", entityId: v.id, details: { patientId, ...d } }, tx);
       return v;
     });
-    await audit(actor, { action: "ARRIVAL", module: "reception", entityType: "Visit", entityId: visit.id, details: { patientId, ...d } });
     return visit;
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")
@@ -73,10 +80,13 @@ export async function orientVisit(actor: Actor, visitId: string, raw: unknown) {
   if (!v) throw new ValidationError("Passage introuvable.");
   if (v.status !== "WAITING" && v.status !== "ORIENTED") throw new ValidationError("Ce passage ne peut plus être réorienté depuis l'accueil.");
   await checkTargets(d.departmentId, d.doctorId);
-  await db.visit.update({ where: { id: visitId }, data: { orientedToDepartmentId: d.departmentId ?? null, orientedToDoctorId: d.doctorId ?? null, status: "ORIENTED" } });
-  await audit(actor, {
-    action: "ORIENT", module: "reception", entityType: "Visit", entityId: visitId,
-    details: { before: { departmentId: v.orientedToDepartmentId, doctorId: v.orientedToDoctorId }, after: d },
+  await db.$transaction(async (tx) => {
+    await tx.visit.update({ where: { id: visitId }, data: { orientedToDepartmentId: d.departmentId ?? null, orientedToDoctorId: d.doctorId ?? null, status: "ORIENTED" } });
+    await addTimelineEntry(tx, { patientId: v.patientId, type: "VISIT", summary: `Orienté vers ${await orientationLabel(tx, d.departmentId, d.doctorId)}`, refType: "Visit", refId: visitId, actor, visitId, department: "Réception" });
+    await audit(actor, {
+      action: "ORIENT", module: "reception", entityType: "Visit", entityId: visitId,
+      details: { before: { departmentId: v.orientedToDepartmentId, doctorId: v.orientedToDoctorId }, after: d },
+    }, tx);
   });
 }
 
@@ -87,8 +97,11 @@ export async function cancelVisit(actor: Actor, visitId: string, reasonRaw: stri
   const v = await db.visit.findUnique({ where: { id: visitId } });
   if (!v) throw new ValidationError("Passage introuvable.");
   if (v.status !== "WAITING" && v.status !== "ORIENTED") throw new ValidationError("Seul un passage pas encore pris en charge peut être annulé à l'accueil.");
-  await db.visit.update({ where: { id: visitId }, data: { status: "CANCELLED", cancelReason: reason.slice(0, 300), closedAt: new Date() } });
-  await audit(actor, { action: "CANCEL", module: "reception", entityType: "Visit", entityId: visitId, details: { reason } });
+  await db.$transaction(async (tx) => {
+    await tx.visit.update({ where: { id: visitId }, data: { status: "CANCELLED", cancelReason: reason.slice(0, 300), closedAt: new Date() } });
+    await addTimelineEntry(tx, { patientId: v.patientId, type: "VISIT", summary: `Passage annulé — ${reason.slice(0, 200)}`, refType: "Visit", refId: visitId, actor, visitId, department: "Réception" });
+    await audit(actor, { action: "CANCEL", module: "reception", entityType: "Visit", entityId: visitId, details: { reason } }, tx);
+  });
 }
 
 /** File du jour : passages arrivés aujourd'hui + passages encore ouverts des jours précédents (service 24 h/24). */
@@ -119,4 +132,13 @@ export async function receptionStats() {
     db.visit.count({ where: { status: "IN_CONSULTATION" } }),
   ]);
   return { arrivals, waiting, oriented, inConsultation };
+}
+
+/** « Dr NOM Prénom » et/ou nom du service, pour les résumés du cahier. */
+async function orientationLabel(tx: Tx, departmentId?: string | null, doctorId?: string | null) {
+  const [dep, doc] = await Promise.all([
+    departmentId ? tx.department.findUnique({ where: { id: departmentId }, select: { name: true } }) : null,
+    doctorId ? tx.employee.findUnique({ where: { id: doctorId }, select: { firstName: true, lastName: true } }) : null,
+  ]);
+  return [doc && `Dr ${doc.lastName.toUpperCase()} ${doc.firstName}`, dep?.name].filter(Boolean).join(" — ");
 }

@@ -45,6 +45,8 @@ echo "▶ Permissions, rôles et moyen de paiement (sans donnée fictive)"
 CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/seed.ts
 echo "▶ Premier Super Administrateur (uniquement s'il n'en existe aucun)"
 CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/bootstrap-admin.ts
+echo "▶ Cahier du patient : rattrapage des données antérieures (une seule fois)"
+CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/backfill-timeline.ts
 if [ "${CMDPRO_DEMO:-}" = "1" ]; then
   echo "▶ Comptes et données de démonstration"; CMDPRO_DATABASE_URL="$DIRECT_URL" DATABASE_URL="$DIRECT_URL" npx tsx scripts/seed-demo.ts
 fi

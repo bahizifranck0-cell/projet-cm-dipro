@@ -10,6 +10,7 @@ import { notify, userOfEmployee } from "./notifications";
 import { displayName, ageFrom } from "./patients";
 import { validateFormData, type FormField } from "./specialties";
 import { opt, parse } from "./validation";
+import { addTimelineEntry } from "./timeline";
 
 /** Affectations médicales actives de l'utilisateur (un médecin peut en avoir plusieurs si l'administration le décide). */
 export async function myAssignments(actor: Actor) {
@@ -54,6 +55,7 @@ export async function startConsultation(actor: Actor, visitId: string, specialty
   const c = await db.$transaction(async (tx) => {
     const c = await tx.consultation.create({ data: { visitId, patientId: visit.patientId, doctorId: actor.employeeId!, specialtyId, formTemplateId: form?.id ?? null } });
     await tx.visit.update({ where: { id: visitId }, data: { status: "IN_CONSULTATION" } });
+    await addTimelineEntry(tx, { patientId: visit.patientId, type: "VISIT", summary: `Pris en charge en consultation — Dr ${actor.displayName}`, refType: "Consultation", refId: c.id, actor, visitId });
     await audit(actor, { action: "CREATE", module: "consultations", entityType: "Consultation", entityId: c.id, details: { patientId: visit.patientId, specialtyId } }, tx);
     return c;
   });
@@ -162,11 +164,25 @@ export async function signConsultation(actor: Actor, id: string, opts: { closeVi
     await tx.consultation.update({ where: { id }, data: { status: "SIGNED", signedAt: new Date() } });
     const charge = await chargeFromTariff(tx, { patientId: c.patientId, visitId: c.visitId, source: "CONSULTATION", sourceId: id, category: "CONSULTATION", specialtyId: c.specialtyId, createdById: actor.userId, description: `Consultation — ${c.specialty.name}` });
     const visit = await tx.visit.findUniqueOrThrow({ where: { id: c.visitId } });
+    // Cahier (§9) : consultation, ordonnances, orientation — dans la même transaction que la signature.
+    // Spécialité confidentielle : le diagnostic n'apparaît jamais dans le cahier.
+    const dx = c.diagnosis?.trim();
+    const base = { patientId: c.patientId, actor, visitId: c.visitId, department: c.specialty.name };
+    await addTimelineEntry(tx, { ...base, type: "CONSULTATION", refType: "Consultation", refId: id,
+      summary: c.specialty.confidential ? `Consultation ${c.specialty.name} (confidentielle) — Dr ${actor.displayName}` : `Consultation ${c.specialty.name} — Dr ${actor.displayName}${dx ? ` : ${dx}` : ""}` });
+    for (const pr of await tx.prescription.findMany({ where: { consultationId: id }, include: { _count: { select: { items: true } } } }))
+      await addTimelineEntry(tx, { ...base, type: "PRESCRIPTION", refType: "Prescription", refId: pr.id, summary: `Ordonnance : ${pr._count.items} médicament${pr._count.items > 1 ? "s" : ""} — Dr ${actor.displayName}` });
     if (visit.status === "IN_CONSULTATION") { // (un passage « ADMITTED » reste ouvert jusqu'à la sortie)
       if (referral) {
         await tx.visit.update({ where: { id: c.visitId }, data: { status: "ORIENTED", orientedToDepartmentId: referral.toDepartmentId, orientedToDoctorId: referral.toDoctorId } });
+        const [dep, doc] = await Promise.all([
+          referral.toDepartmentId ? tx.department.findUnique({ where: { id: referral.toDepartmentId }, select: { name: true } }) : null,
+          referral.toDoctorId ? tx.employee.findUnique({ where: { id: referral.toDoctorId }, select: { firstName: true, lastName: true } }) : null,
+        ]);
+        await addTimelineEntry(tx, { ...base, type: "VISIT", refType: "Referral", refId: referral.id, summary: `Orienté vers ${[doc && `Dr ${doc.lastName.toUpperCase()} ${doc.firstName}`, dep?.name].filter(Boolean).join(" — ")} par Dr ${actor.displayName}` });
       } else if (opts.closeVisit) {
         await tx.visit.update({ where: { id: c.visitId }, data: { status: "CLOSED", closedAt: new Date() } });
+        await addTimelineEntry(tx, { ...base, type: "VISIT", refType: "Visit", refId: c.visitId, summary: "Fin du passage" });
       }
     }
     await audit(actor, { action: "SIGN", module: "consultations", entityType: "Consultation", entityId: id, details: { charged: !!charge, referral: referral?.id ?? null } }, tx);

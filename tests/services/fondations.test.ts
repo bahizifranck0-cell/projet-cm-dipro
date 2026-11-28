@@ -79,14 +79,14 @@ test("cahier : entrée inaltérable, correction liée, lecture filtrée par rôl
   await assert.rejects(db.$transaction((tx) => addTimelineEntry(tx, { patientId: p.id, type: "VISIT", summary: "   ", refType: "Visit", refId: "v" })));
 
   const ofDoctor = await getTimeline(doctor.actor, p.id);
-  assert.deepEqual(ofDoctor.map((e) => e.type).sort(), ["CONSULTATION", "CORRECTION"], "le médecin lit le médical, pas les paiements");
+  assert.deepEqual(ofDoctor.map((e) => e.type).sort(), ["CONSULTATION", "CORRECTION", "PATIENT"], "le médecin lit le médical et l'administratif, pas les paiements");
   assert.equal(ofDoctor[0].type, "CORRECTION", "du plus récent au plus ancien");
   assert.equal(ofDoctor.find((e) => e.type === "CONSULTATION")!.authorName.length > 0, true);
-  assert.deepEqual((await getTimeline(cashier.actor, p.id)).map((e) => e.type), ["PAYMENT"], "la caisse lit les paiements, pas les diagnostics");
-  assert.deepEqual(await getTimeline(labm.actor, p.id), [], "le laboratoire ne lit pas les diagnostics");
+  assert.deepEqual((await getTimeline(cashier.actor, p.id)).map((e) => e.type).sort(), ["PATIENT", "PAYMENT"], "la caisse lit les paiements et l'administratif, pas les diagnostics");
+  assert.deepEqual((await getTimeline(labm.actor, p.id)).map((e) => e.type), ["PATIENT"], "le laboratoire ne lit pas les diagnostics");
   assert.ok(!readableTypes(pharm.actor).includes("CONSULTATION"));
   assert.ok(!readableTypes(rh.actor).includes("CONSULTATION"), "l'administration ne lit pas le médical");
-  assert.equal((await getTimeline(admin.actor, p.id)).length, 3);
+  assert.equal((await getTimeline(admin.actor, p.id)).length, 4, "création du dossier + 3 entrées");
   assert.deepEqual((await getTimeline(doctor.actor, p.id, { types: ["PAYMENT", "CONSULTATION"] })).map((e) => e.type), ["CONSULTATION"], "un filtre ne peut pas élargir les droits");
 });
 

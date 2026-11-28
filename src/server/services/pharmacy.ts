@@ -7,6 +7,7 @@ import { audit } from "./audit";
 import { notifyPermission } from "./notifications";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
+import { addTimelineEntry } from "./timeline";
 
 const money = z.string().trim().regex(/^\d+([.,]\d{1,2})?$/, "Prix invalide (ex. 2.50).").transform((v) => v.replace(",", "."));
 const productInput = z.object({
@@ -125,6 +126,7 @@ export async function directSale(actor: Actor, itemsRaw: unknown, customerName?:
       number: `FAC-${y}-${String(await nextNumber(`FAC-${y}`, tx)).padStart(5, "0")}`, type: "DIRECT_SALE", saleId: sale.id, patientId: patientId || null,
       currency, subtotal: total, total, status: "ISSUED", issuedAt: new Date(), issuedById: actor.userId,
     } });
+    if (patientId) await addTimelineEntry(tx, { patientId, type: "DISPENSATION", summary: `Vente à la pharmacie : ${lines.map((l) => `${l.product.name} × ${l.quantity}`).join(", ")} — facture ${invoice.number}`, refType: "Sale", refId: sale.id, actor, department: "Pharmacie" });
     await audit(actor, { action: "SALE", module: "pharmacy", entityType: "Sale", entityId: sale.id, details: { total: total.toString(), currency, invoice: invoice.number } }, tx);
     return { sale, invoice };
   });
@@ -153,6 +155,7 @@ export async function consumeForPatient(actor: Actor, raw: { patientId: string; 
     } });
     const r = await move(tx, { productId: product.id, delta: -q, type: "PATIENT_CONSUMPTION", reason: raw.reason?.trim() || null, userId: actor.userId, patientId: patient.id, chargeId: charge.id, departmentId: raw.departmentId || null });
     await lowStockAlert(tx, product.id, r, actor.userId);
+    await addTimelineEntry(tx, { patientId: patient.id, type: "DISPENSATION", summary: `Délivré : ${product.name} × ${q}${raw.reason?.trim() ? ` — ${raw.reason.trim().slice(0, 120)}` : ""}`, refType: "StockMovement", refId: r.movement.id, actor, visitId: visit?.id ?? admission?.visitId ?? null, admissionId: admission?.id ?? null, department: "Pharmacie" });
     await audit(actor, { action: "CONSUME", module: "pharmacy", entityType: "StockMovement", entityId: r.movement.id, details: { patientId: patient.id, product: product.name, quantity: q, total: total.toString() } }, tx);
     return { movement: r.movement, charge };
   });
@@ -167,7 +170,11 @@ export async function reverseConsumption(actor: Actor, movementId: string, reaso
   if (m.reversedBy) throw new ValidationError("Ce mouvement a déjà été annulé.");
   if (m.charge?.invoiceId) throw new ValidationError("Déjà facturé : la correction doit passer par la facturation.");
   await db.$transaction(async (tx) => {
-    await move(tx, { productId: m.productId, delta: -m.quantity, type: "REVERSAL", reason: reason.trim(), userId: actor.userId, patientId: m.patientId, reversesId: m.id });
+    const rev = await move(tx, { productId: m.productId, delta: -m.quantity, type: "REVERSAL", reason: reason.trim(), userId: actor.userId, patientId: m.patientId, reversesId: m.id });
+    if (m.patientId) {
+      const orig = await tx.patientTimelineEntry.findFirst({ where: { refType: "StockMovement", refId: m.id } });
+      await addTimelineEntry(tx, { patientId: m.patientId, type: "CORRECTION", summary: `Délivrance annulée (${Math.abs(m.quantity)} unité${Math.abs(m.quantity) > 1 ? "s" : ""}) — ${reason.trim().slice(0, 150)}`, refType: "StockMovement", refId: rev.movement.id, actor, department: "Pharmacie", correctsId: orig?.id });
+    }
     if (m.chargeId) await tx.charge.update({ where: { id: m.chargeId }, data: { status: "CANCELLED", cancelledById: actor.userId, cancelledAt: new Date(), cancelReason: reason.trim() } });
     await audit(actor, { action: "REVERSAL", module: "pharmacy", entityType: "StockMovement", entityId: movementId, details: { reason } }, tx);
   });

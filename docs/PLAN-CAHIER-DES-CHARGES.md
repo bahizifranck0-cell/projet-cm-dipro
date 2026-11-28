@@ -16,7 +16,7 @@ Référence : `docs/CAHIER-DES-CHARGES-CMD-PRO.md` (fait foi en cas de contradic
 ## Étapes
 
 1. **Fondations** ✅ — traçabilité (`createdAt`, `updatedAt`, `createdById`, `origin`) sur toutes les tables, UUID, file d'envoi `SyncOutbox` alimentée par trigger SQL dans la même transaction, `SyncState`, `SyncConflict`, cahier du patient (`PatientTimelineEntry`, inaltérable, lecture filtrée par rôle), portail désactivé.
-2. Patients + cahier : allergies, groupe sanguin, doublon nom + date de naissance, archivage, résumé ; chaque module écrit dans le cahier.
+2. **Patients + cahier** ✅ — groupe sanguin, allergies (jamais supprimées), archivage (jamais de suppression), résumé (âge, groupe, allergies, dernière visite, solde) ; accueil, rendez-vous, consultations, laboratoire, hospitalisation, maternité, pharmacie, facturation et crédits écrivent le cahier dans la même transaction ; rattrapage unique des données antérieures ; le Directeur général lit tous les modules.
 3. Rendez-vous, visites, consultations : constantes, complément après clôture, consultation payée d'avance (ou bon de convention).
 4. Facturation + petites caisses (réception, pharmacie) + versements à la grande caisse + blocage de sortie + autorisation du directeur.
 5. Ordonnances → pharmacie : stock par lot, péremption, délivrance par lots qui périment en premier, encaissement à la petite caisse pharmacie.

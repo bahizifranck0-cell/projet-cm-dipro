@@ -3,7 +3,11 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, Pencil, Phone, MapPin, Cake } from "lucide-react";
 import { requirePage } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
-import { ageFrom, displayName, getPatientRecord } from "@/server/services/patients";
+import { ALLERGY_SEVERITY, ageFrom, displayName, getPatientRecord, patientSummary } from "@/server/services/patients";
+import { getTimeline, readableTypes } from "@/server/services/timeline";
+import { PatientTimeline } from "@/components/patients/timeline";
+import { AddAllergyForm, ArchiveForm, BloodGroupForm, RemoveAllergyForm, RestoreButton } from "@/components/patients/safety-forms";
+import type { TimelineType } from "@prisma/client";
 import { OPEN_STATUSES, VISIT_STATUS_LABEL } from "@/server/services/reception";
 import { orientationOptions } from "@/server/services/lookups";
 import { Alert, Badge, Card, EmptyState } from "@/components/ui/card";
@@ -30,7 +34,7 @@ export const metadata = { title: "Dossier patient" };
 const dateFmt = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" });
 const tone = (s: string) => (s === "CANCELLED" ? "red" : s === "CLOSED" ? "gray" : s === "WAITING" ? "amber" : "blue") as "red" | "gray" | "amber" | "blue";
 
-export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cree?: string; modifie?: string; arrivee?: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cree?: string; modifie?: string; arrivee?: string; du?: string; au?: string; type?: string; groupe?: string }> }) {
   const actor = await requirePage("patients", "view");
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const rec = await getPatientRecord(actor, id);
@@ -46,6 +50,14 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     can(actor, "appointments", "create") ? listSpecialties(true) : Promise.resolve([]),
   ]);
   const labs = await patientLabRequests(actor, p.id);
+  // Cahier (§9) : filtré par rôle, période et type ; résumé de sécurité en tête
+  const tTypes = readableTypes(actor);
+  const day = (v?: string, end = false) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(Date.parse(`${v}T00:00:00+02:00`) + (end ? 86400e3 : 0)) : undefined);
+  const [summary, timeline] = await Promise.all([
+    patientSummary(actor, p.id),
+    tTypes.length ? getTimeline(actor, p.id, { from: day(sp.du), to: day(sp.au, true), types: sp.type ? [sp.type as TimelineType] : undefined }) : Promise.resolve([]),
+  ]);
+  const editSafety = can(actor, "patients", "update") || can(actor, "consultations", "create") || can(actor, "laboratory", "update");
   const finView = ["billing", "cash", "credit", "finance"].some((m) => can(actor, m as "cash", "view"));
   const [debts, account] = finView ? await Promise.all([openDebtsOf(p.id), patientAccount(actor, p.id)]) : [[], null];
   const activeAdmission = await db.admission.findFirst({ where: { patientId: p.id, status: "ACTIVE" } });
@@ -89,6 +101,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     <div className="space-y-5">
       <Link href="/patients" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />Patients</Link>
       {sp.cree && <Alert tone="success">Dossier créé.</Alert>}
+      {p.archivedAt && <Alert tone="warning" title="Dossier archivé">Archivé le {fmtDateTime(p.archivedAt)} — {p.archiveReason}. {can(actor, "patients", "update") && <span className="mt-2 block"><RestoreButton patientId={p.id} /></span>}</Alert>}
       {sp.modifie && <Alert tone="success">Modifications enregistrées.</Alert>}
       {debts.length > 0 && <Alert tone="warning" title="Dette antérieure">{debts.map((d) => <span key={d.number} className="mr-3 inline-block">Facture <Link href={`/caisse/factures/${d.invoiceId}`} className="font-semibold underline">{d.number}</Link> : reste {fmtMoney(d.remaining, d.currency)}</span>)}</Alert>}
       {sp.arrivee && open && <Alert tone="success">Arrivée enregistrée : le patient est dans la file d'attente. <Link href="/reception" className="font-semibold underline">Voir la file</Link></Alert>}
@@ -103,6 +116,16 @@ export default async function Page({ params, searchParams }: { params: Promise<{
               {p.address && <span className="inline-flex items-center gap-1.5"><MapPin className="size-4 text-muted" aria-hidden />{p.address}</span>}
             </div>
             {open && <div className="mt-3"><Badge tone="blue">Passage en cours : {VISIT_STATUS_LABEL[open.status]}</Badge></div>}
+            {/* Résumé du cahier : groupe sanguin, allergies, dernière visite, solde à payer */}
+            <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <div><dt className="text-muted">Groupe sanguin</dt><dd className="mt-1 flex flex-wrap items-center gap-2 font-semibold">{summary.bloodGroup ?? "Inconnu"}{editSafety && <BloodGroupForm patientId={p.id} current={p.bloodGroup ?? null} />}</dd></div>
+              <div className="sm:col-span-2 lg:col-span-1"><dt className="text-muted">Allergies</dt><dd className="mt-1 flex flex-wrap items-center gap-2">
+                {summary.allergies.length === 0 ? <span className="font-semibold">Aucune connue</span> : summary.allergies.map((a) => (
+                  <span key={a.id} className="inline-flex items-center gap-1"><Badge tone={a.severity === "SEVERE" ? "red" : "amber"}>{a.substance} · {ALLERGY_SEVERITY[a.severity]}</Badge>{editSafety && <RemoveAllergyForm patientId={p.id} allergyId={a.id} substance={a.substance} />}</span>))}
+                {editSafety && <AddAllergyForm patientId={p.id} />}</dd></div>
+              <div><dt className="text-muted">Dernière visite</dt><dd className="mt-1 font-semibold">{summary.lastVisit ? fmtDateTime(summary.lastVisit.arrivedAt) : "—"}</dd></div>
+              {summary.balance && <div><dt className="text-muted">Solde à payer</dt><dd className="mt-1 font-semibold">{summary.balance.length === 0 ? "Rien à payer" : summary.balance.map((b) => fmtMoney(b.amount, b.currency)).join(" · ")}</dd></div>}
+            </dl>
           </div>
           <div className="flex flex-wrap gap-2">
             {opts && can(actor, "reception", "create") && !open && <ArrivalButton patientId={p.id} departments={opts.departments} doctors={opts.doctors}
@@ -111,11 +134,13 @@ export default async function Page({ params, searchParams }: { params: Promise<{
             {beds && <AdmitButton patientId={p.id} beds={beds} label="Admission" />}
             {activeAdmission && can(actor, "hospitalization", "view") && <Link href={`/hospitalisation/${activeAdmission.id}`} className={buttonClass("secondary")}>Voir l'hospitalisation</Link>}
             {can(actor, "patients", "update") && <Link href={`/patients/${p.id}/modifier`} className={buttonClass("secondary")}><Pencil className="size-4" />Modifier</Link>}
+            {can(actor, "patients", "update") && !p.archivedAt && !open && <ArchiveForm patientId={p.id} />}
           </div>
         </div>
       </Card>
       <Card>
         <Tabs tabs={[
+          ...(tTypes.length ? [{ label: "Cahier", count: timeline.length, content: <PatientTimeline entries={timeline} types={tTypes} filters={{ du: sp.du, au: sp.au, type: sp.type, groupe: sp.groupe }} /> }] : []),
           { label: "Passages", count: p.visits.length, content: visits },
           ...(can(actor, "consultations", "view") ? [{ label: "Consultations", count: consults.length, content: consults.length === 0 ? <EmptyState title="Aucune consultation." /> : (
             <ul className="space-y-3">{consults.map((c) => (

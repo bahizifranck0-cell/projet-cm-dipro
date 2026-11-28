@@ -54,7 +54,7 @@ async function takeLock(log: (m: string) => void) {
 }
 
 export async function enrichDemo(log: (m: string) => void = console.log) {
-  if (await db.setting.findUnique({ where: { key: PREFIX } })) { log("Données de démonstration complètes : déjà en place."); return; }
+  if (await db.setting.findUnique({ where: { key: `${PREFIX}:droits-directeur` } })) { log("Données de démonstration complètes : déjà en place."); return; }
   if (!(await takeLock(log))) return;
   try { await run(log); } finally { await db.setting.deleteMany({ where: { key: LOCK } }); }
 }
@@ -226,6 +226,14 @@ async function run(log: (m: string) => void) {
     await hr.requestLeave(rh, await empOf("demo.infirmier"), { type: "Congé annuel", startDate: day(10), endDate: day(20), reason: "Congé de démonstration" });
     const l2 = await hr.requestLeave(rh, await empOf("demo.labo"), { type: "Congé de maladie", startDate: day(-12), endDate: day(-9), reason: "Repos médical (démo)" });
     await hr.decideLeave(admin, l2.id, true).catch(() => undefined);
+  });
+
+  // §6 : le Directeur général lit tous les modules (rôle déjà créé dans cette base avant la règle)
+  await step("droits-directeur", async () => false, async () => {
+    const role = await db.role.findUnique({ where: { code: "DIRECTEUR_GENERAL" } });
+    if (!role) return;
+    const perms = await db.permission.findMany({ where: { action: "view", module: { in: ["patients", "reception", "appointments", "consultations", "laboratory", "pharmacy", "hospitalization"] } } });
+    await db.rolePermission.createMany({ data: perms.map((p) => ({ roleId: role.id, permissionId: p.id })), skipDuplicates: true });
   });
 
   await db.setting.upsert({ where: { key: PREFIX }, create: { key: PREFIX, value: { at: new Date().toISOString() } }, update: {} });

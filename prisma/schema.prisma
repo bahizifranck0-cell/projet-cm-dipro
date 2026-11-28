@@ -542,22 +542,27 @@ model FormTemplate {
 // ───────────────────────────── Patients ─────────────────────────────
 
 model Patient {
-  id            String    @id @default(uuid())
-  patientNumber String    @unique
+  id            String      @id @default(uuid())
+  patientNumber String      @unique
   firstName     String
   lastName      String
   postName      String?
   sex           Sex?
-  birthDate     DateTime? @db.Date
+  birthDate     DateTime?   @db.Date
   phone         String?
   address       String?
   extraFields   Json?
+  bloodGroup    BloodGroup?
+  // Jamais supprimé (§7) : archivé, avec motif et auteur.
+  archivedAt    DateTime?
+  archivedById  String?
+  archiveReason String?
   // Champs de recherche normalisés (sans accents, minuscules ; 9 derniers chiffres du téléphone)
-  searchName    String    @default("")
+  searchName    String      @default("")
   phoneDigits   String?
   createdById   String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
 
   account          PatientAccount?
   visits           Visit[]
@@ -581,6 +586,7 @@ model Patient {
   // Traçabilité et synchronisation (cahier des charges §4, §12)
   origin                 String                 @default("online") // "local" (serveur de la clinique) ou "online"
   patientTimelineEntries PatientTimelineEntry[]
+  allergies              PatientAllergy[]
 
   @@index([lastName, firstName])
   @@index([phone])
@@ -1766,6 +1772,45 @@ model StoredFile {
 }
 
 // ─────────────────────────── Cahier du patient (§9) ───────────────────────────
+
+enum BloodGroup {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+}
+
+enum AllergySeverity {
+  MILD
+  MODERATE
+  SEVERE
+}
+
+// Allergie connue (§7) : jamais supprimée ; une allergie écartée est marquée (removedAt + motif).
+model PatientAllergy {
+  id            String          @id @default(uuid())
+  patientId     String
+  substance     String
+  reaction      String?
+  severity      AllergySeverity @default(MODERATE)
+  removedAt     DateTime?
+  removedById   String?
+  removalReason String?
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online")
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+}
 
 enum TimelineType {
   PATIENT

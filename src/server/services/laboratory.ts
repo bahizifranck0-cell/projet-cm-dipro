@@ -10,6 +10,7 @@ import { notify, notifyPermission, userOfEmployee } from "./notifications";
 import { displayName, ageFrom } from "./patients";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
+import { addTimelineEntry } from "./timeline";
 
 export const LAB_STATUS: Record<LabRequestStatus, string> = {
   REQUESTED: "Nouvelle demande", SAMPLED: "Prélevée", IN_PROGRESS: "En cours", AWAITING_VALIDATION: "À valider", VALIDATED: "Validée", CANCELLED: "Annulée",
@@ -59,6 +60,7 @@ export async function requestLab(actor: Actor, consultationId: string, testIds: 
     // Chaque analyse dont le tarif est configuré est ajoutée au compte du patient
     for (const t of tests) if (t.tariffItemId)
       await chargeFromTariff(tx, { patientId: c.patientId, visitId: c.visitId, source: "LAB", sourceId: r.id, category: "LAB", tariffItemId: t.tariffItemId, description: `Analyse — ${t.name}`, createdById: actor.userId });
+    await addTimelineEntry(tx, { patientId: c.patientId, type: "LAB", summary: `Analyses demandées (${r.number}) : ${tests.map((t) => t.name).join(", ")}`, refType: "LabRequest", refId: r.id, actor, visitId: c.visitId, department: "Laboratoire" });
     await audit(actor, { action: "CREATE", module: "laboratory", entityType: "LabRequest", entityId: r.id, details: { tests: tests.map((t) => t.code), patientId: c.patientId } }, tx);
     await notifyPermission("laboratory", "update", { module: "laboratory", type: "LAB_REQUEST", title: `Nouvelle demande ${r.number}`, body: `${displayName(c.patient)} — ${tests.map((t) => t.name).join(", ")}`, entityType: "LabRequest", entityId: r.id, link: `/laboratoire/${r.id}`, dedupeKey: `lab:${r.id}:new` }, tx, actor.userId);
     return r;
@@ -98,11 +100,12 @@ export async function recordSample(actor: Actor, id: string, sampleTypeRaw: stri
   const r = await openRequest(id);
   const sampleType = sampleTypeRaw?.trim();
   if (!sampleType) throw new ValidationError("Indiquez le type d'échantillon.", "sampleType");
-  await db.$transaction([
-    db.labSample.create({ data: { labRequestId: id, sampleType, collectedById: actor.userId, notes: notes?.trim() || null } }),
-    db.labRequest.update({ where: { id }, data: { status: r.status === "REQUESTED" ? "SAMPLED" : r.status } }),
-  ]);
-  await audit(actor, { action: "SAMPLE", module: "laboratory", entityType: "LabRequest", entityId: id, details: { sampleType } });
+  await db.$transaction(async (tx) => {
+    await tx.labSample.create({ data: { labRequestId: id, sampleType, collectedById: actor.userId, notes: notes?.trim() || null } });
+    await tx.labRequest.update({ where: { id }, data: { status: r.status === "REQUESTED" ? "SAMPLED" : r.status } });
+    await addTimelineEntry(tx, { patientId: r.patientId, type: "LAB", summary: `Prélèvement (${sampleType}) — ${r.number}`, refType: "LabRequest", refId: id, actor, visitId: r.visitId, department: "Laboratoire" });
+    await audit(actor, { action: "SAMPLE", module: "laboratory", entityType: "LabRequest", entityId: id, details: { sampleType } }, tx);
+  });
 }
 
 const resultsInput = z.object({
@@ -137,8 +140,12 @@ export async function validateResults(actor: Actor, id: string) {
   const r = await openRequest(id);
   if (r.status !== "AWAITING_VALIDATION") throw new ValidationError("Les résultats doivent d'abord être saisis et soumis.");
   if (r.items.some((i) => !i.resultValue)) throw new ValidationError("Tous les résultats doivent être saisis.");
-  await db.labRequest.update({ where: { id }, data: { status: "VALIDATED", validatedById: actor.userId, validatedAt: new Date() } });
-  await audit(actor, { action: "VALIDATE", module: "laboratory", entityType: "LabRequest", entityId: id });
+  await db.$transaction(async (tx) => {
+    await tx.labRequest.update({ where: { id }, data: { status: "VALIDATED", validatedById: actor.userId, validatedAt: new Date() } });
+    const results = r.items.map((i) => `${i.labTest.name} : ${i.resultValue}${i.flag && i.flag !== "normal" ? ` (${i.flag})` : ""}`).join(" ; ");
+    await addTimelineEntry(tx, { patientId: r.patientId, type: "LAB", summary: `Résultats validés (${r.number}) — ${results}`, refType: "LabRequest", refId: id, actor, visitId: r.visitId, department: "Laboratoire" });
+    await audit(actor, { action: "VALIDATE", module: "laboratory", entityType: "LabRequest", entityId: id }, tx);
+  });
   const doc = await labResultPdf(actor, id);
   const c = r.consultationId ? await db.consultation.findUnique({ where: { id: r.consultationId } }) : null;
   const doctorUser = (await userOfEmployee(c?.doctorId)) ?? r.requestedById;
@@ -151,7 +158,8 @@ export async function cancelLabRequest(actor: Actor, id: string, reason: string)
   if (!reason?.trim()) throw new ValidationError("Indiquez le motif de l'annulation.", "reason");
   await openRequest(id);
   await db.$transaction(async (tx) => {
-    await tx.labRequest.update({ where: { id }, data: { status: "CANCELLED", conclusion: `Annulée : ${reason.trim()}` } });
+    const req = await tx.labRequest.update({ where: { id }, data: { status: "CANCELLED", conclusion: `Annulée : ${reason.trim()}` } });
+    await addTimelineEntry(tx, { patientId: req.patientId, type: "LAB", summary: `Analyse annulée (${req.number}) — ${reason.trim().slice(0, 150)}`, refType: "LabRequest", refId: id, actor, visitId: req.visitId, department: "Laboratoire" });
     await cancelChargesFor(tx, "LAB", id, actor.userId, reason.trim());
     await audit(actor, { action: "CANCEL", module: "laboratory", entityType: "LabRequest", entityId: id, details: { reason } }, tx);
   });

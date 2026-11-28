@@ -10,6 +10,7 @@ import { displayName } from "./patients";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
 import { openSessionOf, recordInvoiceCash } from "./cash";
+import { addTimelineEntry } from "./timeline";
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const r2 = (v: Prisma.Decimal) => v.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
@@ -86,6 +87,7 @@ export async function createPatientInvoice(actor: Actor, patientId: string, curr
       await tx.charge.update({ where: { id: c.id }, data: { invoiceId: inv.id, amountInInvoiceCcy: amt } });
     }
     const out = await tx.invoice.update({ where: { id: inv.id }, data: { subtotal, total: subtotal } });
+    await addTimelineEntry(tx, { patientId, type: "INVOICE", summary: `Facture ${inv.number} : ${fmtMoney(subtotal, currency)} (${rows.length} prestation${rows.length > 1 ? "s" : ""})`, refType: "Invoice", refId: inv.id, actor, department: "Caisse" });
     await audit(actor, { action: "INVOICE", module: "billing", entityType: "Invoice", entityId: inv.id, details: { number: inv.number, total: subtotal.toString(), currency, lines: rows.length } }, tx);
     return out;
   });
@@ -122,6 +124,7 @@ export async function recordPayment(actor: Actor, invoiceId: string, raw: { amou
     const session = await openSessionOf(raw.currency, tx); // Caisse : rattachement à la session ouverte de la devise reçue
     const pay = await tx.payment.create({ data: { number: `REC-${y}-${String(await nextNumber(`REC-${y}`, tx)).padStart(5, "0")}`, invoiceId, amount, currency: raw.currency, exchangeRate: rate, amountInInvoiceCcy: inInvoice, methodCode: method.code, cashierId: actor.userId, cashSessionId: session?.id ?? null, note: raw.note?.trim() || null } });
     const isDebt = !!(await tx.debt.findUnique({ where: { invoiceId }, select: { id: true } }));
+    if (inv.patientId) await addTimelineEntry(tx, { patientId: inv.patientId, type: "PAYMENT", summary: `${isDebt ? "Remboursement de dette" : "Paiement"} de ${fmtMoney(amount, raw.currency)} (${method.name.toLowerCase()}) — reçu ${pay.number}, facture ${inv.number}`, refType: "Payment", refId: pay.id, actor, department: "Caisse" });
     await recordInvoiceCash(tx, { paymentId: pay.id, sessionId: session?.id ?? null, type: "IN", category: isDebt ? "dette" : "facture", amount, currency: raw.currency, method: method.code === "CASH" ? "cash" : "transfer", description: `${isDebt ? "Remboursement de dette" : "Encaissement"} ${pay.number} — facture ${inv.number}`, userId: actor.userId });
     const paid = inv.amountPaid.add(inInvoice);
     await tx.invoice.update({ where: { id: invoiceId }, data: { amountPaid: paid, status: statusFor(inv.total, paid) } });
@@ -146,6 +149,10 @@ export async function reversePayment(actor: Actor, paymentId: string, reason: st
     const y = new Date().getUTCFullYear();
     const session = await openSessionOf(p.currency, tx);
     const rev = await tx.payment.create({ data: { number: `EXT-${y}-${String(await nextNumber(`EXT-${y}`, tx)).padStart(5, "0")}`, invoiceId: p.invoiceId, amount: p.amount.neg(), currency: p.currency, exchangeRate: p.exchangeRate, amountInInvoiceCcy: p.amountInInvoiceCcy.neg(), methodCode: p.methodCode, cashierId: actor.userId, cashSessionId: session?.id ?? null, reversalOfId: p.id, reversalReason: reason.trim() } });
+    if (p.invoice.patientId) {
+      const origEntry = await tx.patientTimelineEntry.findFirst({ where: { refType: "Payment", refId: p.id } });
+      await addTimelineEntry(tx, { patientId: p.invoice.patientId, type: "CORRECTION", audience: "FINANCIAL", summary: `Paiement ${p.number} extourné (${fmtMoney(p.amount, p.currency)}) — ${reason.trim().slice(0, 150)}`, refType: "Payment", refId: rev.id, actor, department: "Caisse", correctsId: origEntry?.id });
+    }
     await recordInvoiceCash(tx, { paymentId: rev.id, sessionId: session?.id ?? null, type: "OUT", category: "extourne", amount: p.amount, currency: p.currency, method: p.methodCode === "CASH" ? "cash" : "transfer", description: `Extourne ${rev.number} de ${p.number} : ${reason.trim()}`, userId: actor.userId });
     const paid = p.invoice.amountPaid.sub(p.amountInInvoiceCcy);
     await tx.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: paid, status: statusFor(p.invoice.total, paid) } });
@@ -182,6 +189,7 @@ export async function decideDiscount(actor: Actor, discountId: string, approve: 
       const total = inv.total.sub(d.amount);
       await tx.invoice.update({ where: { id: inv.id }, data: { discountTotal: inv.discountTotal.add(d.amount), total, status: statusFor(total, inv.amountPaid) } });
       await refreshDebt(tx, inv.id);
+      if (inv.patientId) await addTimelineEntry(tx, { patientId: inv.patientId, type: "INVOICE", summary: `Remise de ${fmtMoney(d.amount, inv.currency)} sur la facture ${inv.number} — ${d.reason.slice(0, 150)}`, refType: "Discount", refId: d.id, actor, department: "Caisse" });
     }
     await audit(actor, { action: approve ? "DISCOUNT_APPROVE" : "DISCOUNT_REJECT", module: "billing", entityType: "Discount", entityId: discountId }, tx);
   });
@@ -197,6 +205,10 @@ export async function cancelInvoice(actor: Actor, invoiceId: string, reason: str
     if (inv.type !== "PATIENT") throw new ValidationError("Seule une facture patient peut être annulée ici.");
     await tx.charge.updateMany({ where: { invoiceId }, data: { invoiceId: null, amountInInvoiceCcy: null } });
     await tx.invoice.update({ where: { id: invoiceId }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: actor.userId, cancelReason: reason.trim() } });
+    if (inv.patientId) {
+      const origEntry = await tx.patientTimelineEntry.findFirst({ where: { refType: "Invoice", refId: invoiceId } });
+      await addTimelineEntry(tx, { patientId: inv.patientId, type: "CORRECTION", audience: "FINANCIAL", summary: `Facture ${inv.number} annulée — ${reason.trim().slice(0, 150)}`, refType: "Invoice", refId: invoiceId, actor, department: "Caisse", correctsId: origEntry?.id });
+    }
     await audit(actor, { action: "CANCEL", module: "billing", entityType: "Invoice", entityId: invoiceId, details: { reason } }, tx);
   });
 }
@@ -210,8 +222,12 @@ export async function requestCredit(actor: Actor, invoiceId: string, reason: str
   const balance = inv.total.sub(inv.amountPaid);
   if (balance.lte(0) || inv.status === "CANCELLED") throw new ValidationError("Cette facture n'a pas de reste à payer.");
   if (await db.creditRequest.findFirst({ where: { invoiceId, status: { in: ["PENDING", "APPROVED"] } } })) throw new ValidationError("Une demande de crédit existe déjà pour cette facture.");
-  const c = await db.creditRequest.create({ data: { invoiceId, patientId: inv.patientId, amount: balance, currency: inv.currency, reason: reason.trim(), requestedById: actor.userId } });
-  await audit(actor, { action: "CREDIT_REQUEST", module: "credit", entityType: "CreditRequest", entityId: c.id, details: { invoice: inv.number, amount: balance.toString() } });
+  const c = await db.$transaction(async (tx) => {
+    const c = await tx.creditRequest.create({ data: { invoiceId, patientId: inv.patientId!, amount: balance, currency: inv.currency, reason: reason.trim(), requestedById: actor.userId } });
+    await addTimelineEntry(tx, { patientId: inv.patientId!, type: "EXIT_AUTHORIZATION", summary: `Demande de sortie sans paiement (${fmtMoney(balance, inv.currency)}, facture ${inv.number}) — ${reason.trim().slice(0, 150)}`, refType: "CreditRequest", refId: c.id, actor, department: "Caisse" });
+    await audit(actor, { action: "CREDIT_REQUEST", module: "credit", entityType: "CreditRequest", entityId: c.id, details: { invoice: inv.number, amount: balance.toString() } }, tx);
+    return c;
+  });
   await notifyPermission("credit", "validate", { module: "credit", type: "CREDIT_REQUEST", title: `Demande de crédit — ${displayName(inv.patient!)}`, body: `${fmtMoney(balance, inv.currency)} · facture ${inv.number}`, entityType: "CreditRequest", entityId: c.id, link: "/credits", dedupeKey: `credit:${c.id}` }, db, actor.userId);
   return c;
 }
@@ -226,6 +242,9 @@ export async function decideCredit(actor: Actor, creditId: string, approve: bool
       const balance = c.invoice.total.sub(c.invoice.amountPaid);
       await tx.debt.create({ data: { patientId: c.patientId, invoiceId: c.invoiceId, creditRequestId: c.id, originalAmount: balance, currency: c.invoice.currency, approvedById: actor.userId, status: c.invoice.amountPaid.gt(0) ? "PARTIALLY_PAID" : "OPEN" } });
     }
+    await addTimelineEntry(tx, { patientId: c.patientId, type: "EXIT_AUTHORIZATION", summary: approve
+      ? `Sortie sans paiement autorisée par le Directeur général : ${fmtMoney(c.invoice.total.sub(c.invoice.amountPaid), c.invoice.currency)} restent dus (dette)${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`
+      : `Sortie sans paiement refusée par le Directeur général${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`, refType: "CreditRequest", refId: creditId, actor, department: "Direction" });
     await audit(actor, { action: approve ? "CREDIT_APPROVE" : "CREDIT_REJECT", module: "credit", entityType: "CreditRequest", entityId: creditId, details: { note: note ?? null } }, tx);
     return c;
   });

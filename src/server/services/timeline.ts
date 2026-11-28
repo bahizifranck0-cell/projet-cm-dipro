@@ -74,12 +74,27 @@ export function readableTypes(actor: Actor): TimelineType[] {
   return [...out];
 }
 
+/** Publics des corrections lisibles par l'utilisateur (une correction hérite du public de ce qu'elle corrige). */
+export function correctionAudiences(actor: Actor): TimelineAudience[] {
+  if (actor.isSuperAdmin) return ["MEDICAL", "FINANCIAL", "ADMINISTRATIVE"];
+  const out: TimelineAudience[] = [];
+  if (can(actor, "consultations", "view")) out.push("MEDICAL");
+  if (can(actor, "cash", "view") || can(actor, "billing", "view") || can(actor, "finance", "view") || can(actor, "credit", "view")) out.push("FINANCIAL");
+  if (can(actor, "patients", "view") || can(actor, "reception", "view") || can(actor, "hospitalization", "view")) out.push("ADMINISTRATIVE");
+  return out;
+}
+
 /** Cahier d'un patient, du plus récent au plus ancien, filtré par rôle, période et types. */
 export async function getTimeline(actor: Actor, patientId: string, f: { from?: Date; to?: Date; types?: TimelineType[]; take?: number } = {}) {
   const allowed = readableTypes(actor);
   if (allowed.length === 0) throw new ForbiddenError();
   const types = f.types?.length ? f.types.filter((t) => allowed.includes(t)) : allowed;
-  const where: Prisma.PatientTimelineEntryWhereInput = { patientId, type: { in: types }, at: { gte: f.from, lt: f.to } };
+  // Une correction se lit selon son public : médicale pour le médecin, financière pour la caisse…
+  const audiences = correctionAudiences(actor);
+  const wantCorrections = !f.types?.length || f.types.includes("CORRECTION");
+  const or: Prisma.PatientTimelineEntryWhereInput[] = [{ type: { in: types.filter((t) => t !== "CORRECTION") } }];
+  if (wantCorrections && audiences.length) or.push({ type: "CORRECTION", audience: { in: audiences } });
+  const where: Prisma.PatientTimelineEntryWhereInput = { patientId, OR: or, at: { gte: f.from, lt: f.to } };
   const entries = await db.patientTimelineEntry.findMany({ where, orderBy: [{ at: "desc" }, { createdAt: "desc" }], take: Math.min(f.take ?? 500, 2000) });
   const authors = await db.user.findMany({ where: { id: { in: [...new Set(entries.map((e) => e.authorId).filter(Boolean) as string[])] } }, select: { id: true, username: true, employee: { select: { firstName: true, lastName: true } } } });
   const name = Object.fromEntries(authors.map((u) => [u.id, u.employee ? `${u.employee.firstName} ${u.employee.lastName}` : u.username]));

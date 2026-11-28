@@ -70,3 +70,21 @@ export async function portalStatusAction(patientId: string, status: "ACTIVE" | "
 export async function portalResetAction(patientId: string, _: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => { await portal.resetPatientPassword(await actionActor(), patientId, str(fd, "password") ?? ""); return "Mot de passe provisoire enregistré."; });
 }
+
+// ── Groupe sanguin, allergies, archivage (§7) ──
+const refreshPatient = (id: string) => revalidatePath(`/patients/${id}`);
+export async function bloodGroupAction(patientId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { await patients.setBloodGroup(await actionActor(), patientId, str(fd, "bloodGroup") ?? ""); refreshPatient(patientId); return "Groupe sanguin enregistré."; });
+}
+export async function addAllergyAction(patientId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { await patients.addAllergy(await actionActor(), patientId, { substance: str(fd, "substance"), reaction: str(fd, "reaction"), severity: str(fd, "severity") || undefined }); refreshPatient(patientId); return "Allergie enregistrée."; });
+}
+export async function removeAllergyAction(patientId: string, allergyId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { await patients.removeAllergy(await actionActor(), allergyId, str(fd, "reason") ?? ""); refreshPatient(patientId); return "Allergie écartée (gardée dans l'historique)."; });
+}
+export async function archivePatientAction(patientId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { await patients.archivePatient(await actionActor(), patientId, str(fd, "reason") ?? ""); refreshPatient(patientId); return "Dossier archivé."; });
+}
+export async function restorePatientAction(patientId: string, _: ActionState): Promise<ActionState> {
+  return runAction(async () => { await patients.restorePatient(await actionActor(), patientId); refreshPatient(patientId); return "Dossier réactivé."; });
+}

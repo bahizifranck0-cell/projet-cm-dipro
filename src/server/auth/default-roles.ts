@@ -9,7 +9,9 @@ export const DEFAULT_ROLES: { code: string; name: string; description: string; g
   {
     code: "DIRECTEUR_GENERAL", name: "Directeur général",
     description: "Autorité opérationnelle : rapports, suivi, validation des crédits patients.",
-    grants: { dashboard: ["view"], reports: ["view", "export"], credit: ["view", "validate"], finance: ["view"], billing: ["view"], cash: ["view"], hr: ["view"], audit: ["view"], documents: ["view"] },
+    // §6 : le Directeur général lit tous les modules (dont le cahier complet du patient)
+    grants: { dashboard: ["view"], reports: ["view", "export"], credit: ["view", "validate"], finance: ["view"], billing: ["view"], cash: ["view"], hr: ["view"], audit: ["view"], documents: ["view"],
+      patients: ["view"], reception: ["view"], appointments: ["view"], consultations: ["view"], laboratory: ["view"], pharmacy: ["view"], hospitalization: ["view"] },
   },
   {
     code: "ADMINISTRATION", name: "Administration",
