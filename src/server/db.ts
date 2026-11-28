@@ -1,11 +1,37 @@
 import { PrismaClient } from "@prisma/client";
+import { ORIGIN, currentUserId } from "./context";
 
 // Un seul client Prisma par processus (évite les connexions multiples en dev).
 const g = globalThis as unknown as { __cmdproPrisma?: PrismaClient };
 // Adresse de la base : forcée par les scripts (CMDPRO_DATABASE_URL), sinon celle de la base connectée
 // depuis Vercel (POSTGRES_PRISMA_URL), sinon DATABASE_URL.
 const url = process.env.CMDPRO_DATABASE_URL || process.env.POSTGRES_PRISMA_URL || process.env.DATABASE_URL;
-export const db: PrismaClient = g.__cmdproPrisma ?? new PrismaClient(url ? { datasourceUrl: url } : undefined);
+// Tables techniques de synchronisation : sans auteur ni origine fournis par l'application.
+const NO_AUDIT = new Set(["SyncOutbox", "SyncState", "SyncConflict"]);
+type Row = Record<string, unknown>;
+const stamp = (model: string | undefined, data: unknown) => {
+  if (!model || NO_AUDIT.has(model) || !data || typeof data !== "object") return;
+  for (const row of (Array.isArray(data) ? data : [data]) as Row[]) {
+    if (row.origin === undefined) row.origin = ORIGIN;
+    if (row.createdById === undefined) { const u = currentUserId(); if (u) row.createdById = u; }
+  }
+};
+
+/** Client Prisma : chaque création reçoit automatiquement son auteur (createdById) et son origine (local / en ligne). */
+function createClient() {
+  const base = new PrismaClient(url ? { datasourceUrl: url } : undefined);
+  return base.$extends({
+    query: {
+      $allModels: {
+        async create({ model, args, query }) { stamp(model, args.data); return query(args); },
+        async createMany({ model, args, query }) { stamp(model, args.data); return query(args); },
+        async createManyAndReturn({ model, args, query }) { stamp(model, args.data); return query(args); },
+        async upsert({ model, args, query }) { stamp(model, args.create); return query(args); },
+      },
+    },
+  }) as unknown as PrismaClient; // même interface pour le reste du code
+}
+export const db: PrismaClient = g.__cmdproPrisma ?? createClient();
 if (process.env.NODE_ENV !== "production") g.__cmdproPrisma = db;
 
 export type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];

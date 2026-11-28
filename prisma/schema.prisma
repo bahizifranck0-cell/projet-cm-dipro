@@ -202,7 +202,7 @@ enum DocumentType {
 // ───────────────────── Organisation, personnel, accès ─────────────────────
 
 model Department {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   code      String   @unique
   name      String
   active    Boolean  @default(true)
@@ -222,10 +222,15 @@ model Department {
   labRequests       LabRequest[]
   appointments      Appointment[]
   doctorAssignments DoctorAssignment[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Employee {
-  id           String         @id @default(cuid())
+  id           String         @id @default(uuid())
   matricule    String         @unique
   firstName    String
   lastName     String
@@ -262,11 +267,15 @@ model Employee {
   referralsTo       Referral[]     @relation("ReferralTo")
   admissionsDecided Admission[]    @relation("AdmissionDoctor")
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdById String?
+  origin      String  @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([lastName, firstName])
 }
 
 model Role {
-  id          String   @id @default(cuid())
+  id          String   @id @default(uuid())
   code        String   @unique
   name        String
   description String?
@@ -278,16 +287,26 @@ model Role {
   permissions   RolePermission[]
   users         User[]
   approvalRules ApprovalRule[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdById String?
+  origin      String  @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Une permission = (module, action). Ex : ("patients", "create").
 model Permission {
-  id     String  @id @default(cuid())
+  id     String  @id @default(uuid())
   module String
   action String
   label  String?
 
   roles RolePermission[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 
   @@unique([module, action])
 }
@@ -300,11 +319,17 @@ model RolePermission {
   role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@id([roleId, permissionId])
 }
 
 model User {
-  id                 String        @id @default(cuid())
+  id                 String        @id @default(uuid())
   username           String        @unique
   passwordHash       String
   employeeId         String?       @unique
@@ -324,11 +349,15 @@ model User {
   sessions      Session[]
   auditLogs     AuditLog[]
   notifications Notification[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdById String?
+  origin      String  @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Comptes du portail patient : séparés des comptes du personnel.
 model PatientAccount {
-  id            String        @id @default(cuid())
+  id            String        @id @default(uuid())
   patientId     String        @unique
   username      String        @unique
   passwordHash  String
@@ -339,10 +368,15 @@ model PatientAccount {
 
   patient  Patient   @relation(fields: [patientId], references: [id])
   sessions Session[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Session {
-  id               String    @id @default(cuid())
+  id               String    @id @default(uuid())
   tokenHash        String    @unique
   userId           String?
   patientAccountId String?
@@ -354,6 +388,11 @@ model Session {
 
   user           User?           @relation(fields: [userId], references: [id])
   patientAccount PatientAccount? @relation(fields: [patientAccountId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 
   @@index([userId])
   @@index([patientAccountId])
@@ -374,6 +413,13 @@ model AuditLog {
 
   user User? @relation(fields: [userId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  syncId      String   @unique @default(dbgenerated("(gen_random_uuid())::text")) // identifiant global pour la synchronisation
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([userId, at])
   @@index([entityType, entityId])
   @@index([module, at])
@@ -385,18 +431,29 @@ model Setting {
   value       Json
   updatedById String?
   updatedAt   DateTime @updatedAt
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Numérotation continue (factures, reçus, dossiers…), sûre en concurrence.
 model Sequence {
   key   String @id // ex : "INV-2026"
   value Int    @default(0)
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // ───────────────────── Spécialités et formulaires ─────────────────────
 
 model Specialty {
-  id           String   @id @default(cuid())
+  id           String   @id @default(uuid())
   code         String   @unique
   name         String
   description  String?
@@ -412,6 +469,11 @@ model Specialty {
   appointments  Appointment[]
   tariffItems   TariffItem[]
   referrals     Referral[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model SpecialtyDepartment {
@@ -421,11 +483,17 @@ model SpecialtyDepartment {
   specialty  Specialty  @relation(fields: [specialtyId], references: [id], onDelete: Cascade)
   department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@id([specialtyId, departmentId])
 }
 
 model DoctorAssignment {
-  id           String    @id @default(cuid())
+  id           String    @id @default(uuid())
   employeeId   String
   specialtyId  String
   departmentId String?
@@ -437,13 +505,19 @@ model DoctorAssignment {
   specialty  Specialty   @relation(fields: [specialtyId], references: [id])
   department Department? @relation(fields: [departmentId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([employeeId, active])
 }
 
 // Formulaire configurable et versionné. fields = [{key,label,type,options?,required?}]
 // Une consultation garde la version exacte du formulaire utilisé.
 model FormTemplate {
-  id          String      @id @default(cuid())
+  id          String      @id @default(uuid())
   context     FormContext
   specialtyId String?
   name        String
@@ -457,13 +531,18 @@ model FormTemplate {
   consultations  Consultation[]
   maternityForms MaternityRecord[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([context, specialtyId, name, version])
 }
 
 // ───────────────────────────── Patients ─────────────────────────────
 
 model Patient {
-  id            String    @id @default(cuid())
+  id            String    @id @default(uuid())
   patientNumber String    @unique
   firstName     String
   lastName      String
@@ -499,6 +578,10 @@ model Patient {
   documents        Document[]
   sales            Sale[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  origin                 String                 @default("online") // "local" (serveur de la clinique) ou "online"
+  patientTimelineEntries PatientTimelineEntry[]
+
   @@index([lastName, firstName])
   @@index([phone])
   @@index([phoneDigits])
@@ -506,7 +589,7 @@ model Patient {
 
 // Passage du patient à l'hôpital (point d'entrée de chaque épisode de soins).
 model Visit {
-  id                     String      @id @default(cuid())
+  id                     String      @id @default(uuid())
   patientId              String
   arrivedAt              DateTime    @default(now())
   reason                 String?
@@ -529,12 +612,18 @@ model Visit {
   charges       Charge[]
   invoices      Invoice[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([patientId, arrivedAt])
   @@index([status])
 }
 
 model Consultation {
-  id             String             @id @default(cuid())
+  id             String             @id @default(uuid())
   visitId        String
   patientId      String
   doctorId       String
@@ -560,12 +649,18 @@ model Consultation {
   referrals     Referral[]
   appointments  Appointment[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([patientId, startedAt])
   @@index([doctorId, status])
 }
 
 model Prescription {
-  id             String   @id @default(cuid())
+  id             String   @id @default(uuid())
   consultationId String?
   patientId      String
   prescriberId   String
@@ -575,10 +670,15 @@ model Prescription {
   consultation Consultation?      @relation(fields: [consultationId], references: [id])
   patient      Patient            @relation(fields: [patientId], references: [id])
   items        PrescriptionItem[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model PrescriptionItem {
-  id             String  @id @default(cuid())
+  id             String  @id @default(uuid())
   prescriptionId String
   productId      String?
   medication     String
@@ -589,10 +689,16 @@ model PrescriptionItem {
 
   prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
   product      Product?     @relation(fields: [productId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Referral {
-  id             String         @id @default(cuid())
+  id             String         @id @default(uuid())
   patientId      String
   visitId        String?
   consultationId String?
@@ -610,10 +716,15 @@ model Referral {
   toDepartment Department?   @relation(fields: [toDepartmentId], references: [id])
   toSpecialty  Specialty?    @relation(fields: [toSpecialtyId], references: [id])
   toDoctor     Employee?     @relation("ReferralTo", fields: [toDoctorId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Appointment {
-  id                String            @id @default(cuid())
+  id                String            @id @default(uuid())
   number            String            @unique
   patientId         String
   doctorId          String
@@ -637,13 +748,17 @@ model Appointment {
   rescheduledTo   Appointment?       @relation("Reschedule")
   events          AppointmentEvent[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt DateTime @default(now()) @updatedAt
+  origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([doctorId, scheduledAt])
   @@index([patientId, scheduledAt])
 }
 
 // Historique des changements de statut d'un rendez-vous.
 model AppointmentEvent {
-  id            String            @id @default(cuid())
+  id            String            @id @default(uuid())
   appointmentId String
   status        AppointmentStatus
   reason        String?
@@ -651,12 +766,18 @@ model AppointmentEvent {
   at            DateTime          @default(now())
 
   appointment Appointment @relation(fields: [appointmentId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // ─────────────── Urgences, hospitalisation, maternité ───────────────
 
 model Room {
-  id           String  @id @default(cuid())
+  id           String  @id @default(uuid())
   code         String  @unique
   name         String
   category     String // configurable : pas de catégories imposées
@@ -665,10 +786,16 @@ model Room {
 
   department Department? @relation(fields: [departmentId], references: [id])
   beds       Bed[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Bed {
-  id     String    @id @default(cuid())
+  id     String    @id @default(uuid())
   roomId String
   code   String
   status BedStatus @default(AVAILABLE)
@@ -676,11 +803,17 @@ model Bed {
   room        Room            @relation(fields: [roomId], references: [id])
   assignments BedAssignment[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([roomId, code])
 }
 
 model Admission {
-  id                       String          @id @default(cuid())
+  id                       String          @id @default(uuid())
   patientId                String
   visitId                  String?
   type                     AdmissionType
@@ -706,13 +839,19 @@ model Admission {
   maternityRecords MaternityRecord[]
   charges          Charge[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([status])
   @@index([patientId])
 }
 
 // Mouvements de lit. Contrainte SQL : un seul séjour ouvert par lit et par admission.
 model BedAssignment {
-  id           String    @id @default(cuid())
+  id           String    @id @default(uuid())
   admissionId  String
   bedId        String
   startAt      DateTime  @default(now())
@@ -721,10 +860,16 @@ model BedAssignment {
 
   admission Admission @relation(fields: [admissionId], references: [id])
   bed       Bed       @relation(fields: [bedId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model AdmissionNote {
-  id          String   @id @default(cuid())
+  id          String   @id @default(uuid())
   admissionId String
   authorId    String
   kind        String // ex : observation, soins, transfert
@@ -732,10 +877,16 @@ model AdmissionNote {
   at          DateTime @default(now())
 
   admission Admission @relation(fields: [admissionId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model MaternityRecord {
-  id             String      @id @default(cuid())
+  id             String      @id @default(uuid())
   patientId      String
   admissionId    String?
   context        FormContext
@@ -748,10 +899,16 @@ model MaternityRecord {
   admission    Admission?    @relation(fields: [admissionId], references: [id])
   formTemplate FormTemplate? @relation(fields: [formTemplateId], references: [id])
   newborns     Newborn[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Newborn {
-  id               String   @id @default(cuid())
+  id               String   @id @default(uuid())
   deliveryRecordId String
   motherPatientId  String
   childPatientId   String? // dossier propre du nouveau-né, si créé
@@ -761,13 +918,18 @@ model Newborn {
   deliveryRecord MaternityRecord @relation(fields: [deliveryRecordId], references: [id])
   mother         Patient         @relation("NewbornMother", fields: [motherPatientId], references: [id])
   child          Patient?        @relation("NewbornChild", fields: [childPatientId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // ───────────────────────────── Laboratoire ─────────────────────────────
 
 // Catalogue d'analyses : à remplir par l'hôpital (aucune analyse inventée).
 model LabTest {
-  id             String  @id @default(cuid())
+  id             String  @id @default(uuid())
   code           String  @unique
   name           String
   category       String?
@@ -779,10 +941,16 @@ model LabTest {
 
   tariffItem TariffItem?      @relation(fields: [tariffItemId], references: [id])
   items      LabRequestItem[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model LabRequest {
-  id             String           @id @default(cuid())
+  id             String           @id @default(uuid())
   number         String           @unique
   patientId      String
   visitId        String?
@@ -804,12 +972,18 @@ model LabRequest {
   items        LabRequestItem[]
   samples      LabSample[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([status, requestedAt])
   @@index([patientId])
 }
 
 model LabRequestItem {
-  id             String    @id @default(cuid())
+  id             String    @id @default(uuid())
   labRequestId   String
   labTestId      String
   resultValue    String?
@@ -822,10 +996,16 @@ model LabRequestItem {
 
   labRequest LabRequest @relation(fields: [labRequestId], references: [id])
   labTest    LabTest    @relation(fields: [labTestId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model LabSample {
-  id            String   @id @default(cuid())
+  id            String   @id @default(uuid())
   labRequestId  String
   sampleType    String
   collectedAt   DateTime @default(now())
@@ -833,12 +1013,18 @@ model LabSample {
   notes         String?
 
   labRequest LabRequest @relation(fields: [labRequestId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // ───────────────────────────── Pharmacie ─────────────────────────────
 
 model Product {
-  id             String   @id @default(cuid())
+  id             String   @id @default(uuid())
   sku            String   @unique
   name           String
   description    String?
@@ -857,11 +1043,15 @@ model Product {
   saleItems         SaleItem[]
   charges           Charge[]
   prescriptionItems PrescriptionItem[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdById String?
+  origin      String  @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Mouvement de stock : ajout seul (trigger SQL).
 model StockMovement {
-  id           String            @id @default(cuid())
+  id           String            @id @default(uuid())
   productId    String
   type         StockMovementType
   quantity     Int // signé : + entrée, − sortie
@@ -883,12 +1073,18 @@ model StockMovement {
   reverses   StockMovement? @relation("StockReversal", fields: [reversesId], references: [id])
   reversedBy StockMovement? @relation("StockReversal")
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([productId, at])
 }
 
 // Vente directe au comptoir. Le paiement passe par la facture associée.
 model Sale {
-  id           String   @id @default(cuid())
+  id           String   @id @default(uuid())
   number       String   @unique
   sellerId     String
   customerName String?
@@ -901,10 +1097,15 @@ model Sale {
   items     SaleItem[]
   movements StockMovement[]
   invoice   Invoice?
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model SaleItem {
-  id        String  @id @default(cuid())
+  id        String  @id @default(uuid())
   saleId    String
   productId String
   quantity  Int
@@ -913,24 +1114,36 @@ model SaleItem {
 
   sale    Sale    @relation(fields: [saleId], references: [id])
   product Product @relation(fields: [productId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // ─────────────────────── Tarifs, facturation, caisse ───────────────────────
 
 model ExchangeRate {
-  id            String   @id @default(cuid())
+  id            String   @id @default(uuid())
   baseCurrency  Currency @default(USD)
   quoteCurrency Currency @default(CDF)
   rate          Decimal  @db.Decimal(14, 4) // 1 USD = rate CDF
   effectiveAt   DateTime @default(now())
   setById       String
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([effectiveAt])
 }
 
 // Catalogue tarifaire officiel : les prix sont saisis par les personnes autorisées.
 model TariffItem {
-  id           String         @id @default(cuid())
+  id           String         @id @default(uuid())
   code         String         @unique
   name         String
   category     TariffCategory
@@ -946,11 +1159,16 @@ model TariffItem {
   specialty  Specialty?  @relation(fields: [specialtyId], references: [id])
   labTests   LabTest[]
   charges    Charge[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Élément facturable sur le compte du patient (prix figé au moment de l'acte).
 model Charge {
-  id                 String       @id @default(cuid())
+  id                 String       @id @default(uuid())
   patientId          String?
   visitId            String?
   admissionId        String?
@@ -983,13 +1201,17 @@ model Charge {
   department    Department?    @relation(fields: [departmentId], references: [id])
   stockMovement StockMovement?
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt DateTime @default(now()) @updatedAt
+  origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([patientId, status])
   @@index([invoiceId])
 }
 
 // Facture : n'est PAS un paiement. Le solde est calculé à partir des paiements.
 model Invoice {
-  id            String        @id @default(cuid())
+  id            String        @id @default(uuid())
   number        String        @unique
   type          InvoiceType
   patientId     String?
@@ -1019,11 +1241,16 @@ model Invoice {
   creditRequests CreditRequest[]
   debt           Debt?
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([patientId, status])
 }
 
 model Discount {
-  id            String         @id @default(cuid())
+  id            String         @id @default(uuid())
   invoiceId     String
   amount        Decimal        @db.Decimal(14, 2)
   reason        String
@@ -1034,6 +1261,12 @@ model Discount {
   decidedAt     DateTime?
 
   invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model PaymentMethod {
@@ -1042,11 +1275,17 @@ model PaymentMethod {
   active Boolean @default(true)
 
   payments Payment[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Paiement : ajout seul (trigger SQL). Annulation = nouvelle ligne négative.
 model Payment {
-  id                 String   @id @default(cuid())
+  id                 String   @id @default(uuid())
   number             String   @unique // numéro de reçu
   invoiceId          String
   amount             Decimal  @db.Decimal(14, 2) // dans la devise reçue
@@ -1067,13 +1306,19 @@ model Payment {
   reversalOf  Payment?      @relation("PaymentReversal", fields: [reversalOfId], references: [id])
   reversedBy  Payment?      @relation("PaymentReversal")
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([invoiceId])
   @@index([cashierId, receivedAt])
 }
 
 // Session de caisse (module Caisse PREMIDIS) : une seule session ouverte par devise (index partiel SQL).
 model CashSession {
-  id             String    @id @default(cuid())
+  id             String    @id @default(uuid())
   cashierId      String
   currency       Currency
   openedAt       DateTime  @default(now())
@@ -1091,6 +1336,12 @@ model CashSession {
   payments   Payment[]
   operations CashOperation[]
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([currency, closedAt])
 }
 
@@ -1102,7 +1353,7 @@ enum CashOpType {
 // Opération de caisse (entrée / sortie) : ajout seul (trigger SQL).
 // Les encaissements de factures et leurs extournes y sont inscrits automatiquement (paymentId).
 model CashOperation {
-  id          String     @id @default(cuid())
+  id          String     @id @default(uuid())
   number      String     @unique
   sessionId   String?
   type        CashOpType
@@ -1117,12 +1368,16 @@ model CashOperation {
 
   session CashSession? @relation(fields: [sessionId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt DateTime @default(now()) @updatedAt
+  origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([sessionId, createdAt])
   @@index([createdAt])
 }
 
 model CashReconciliation {
-  id             String         @id @default(cuid())
+  id             String         @id @default(uuid())
   period         String // AAAA-MM
   currency       Currency
   expectedAmount Decimal        @db.Decimal(14, 2)
@@ -1135,12 +1390,18 @@ model CashReconciliation {
   approvedById   String?
   approvedAt     DateTime?
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([period, currency])
 }
 
 // Demande de crédit : soumise par la caisse, décidée par le Directeur général.
 model CreditRequest {
-  id            String         @id @default(cuid())
+  id            String         @id @default(uuid())
   invoiceId     String
   patientId     String
   amount        Decimal        @db.Decimal(14, 2)
@@ -1158,12 +1419,18 @@ model CreditRequest {
   debt      Debt?
   admission Admission?
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([status])
 }
 
 // Dette = solde impayé autorisé par le DG. Le reste dû se lit sur la facture.
 model Debt {
-  id              String     @id @default(cuid())
+  id              String     @id @default(uuid())
   patientId       String
   invoiceId       String     @unique
   creditRequestId String     @unique
@@ -1178,22 +1445,33 @@ model Debt {
   invoice       Invoice       @relation(fields: [invoiceId], references: [id])
   creditRequest CreditRequest @relation(fields: [creditRequestId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([status])
 }
 
 // ─────────────────────────── Finance ───────────────────────────
 
 model ExpenseCategory {
-  id     String  @id @default(cuid())
+  id     String  @id @default(uuid())
   name   String  @unique
   active Boolean @default(true)
 
   expenses Expense[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Dépense de fonctionnement d'un service (jamais une consommation patient).
 model Expense {
-  id            String        @id @default(cuid())
+  id            String        @id @default(uuid())
   number        String        @unique
   departmentId  String
   categoryId    String
@@ -1211,11 +1489,17 @@ model Expense {
 
   department Department      @relation(fields: [departmentId], references: [id])
   category   ExpenseCategory @relation(fields: [categoryId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Plafonds et circuits de validation configurables.
 model ApprovalRule {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   module    String // ex : expenses, discounts
   roleId    String
   maxAmount Decimal? @db.Decimal(14, 2) // null = sans plafond
@@ -1223,6 +1507,12 @@ model ApprovalRule {
   active    Boolean  @default(true)
 
   role Role @relation(fields: [roleId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 // Journal des opérations financières : ajout seul (trigger SQL).
@@ -1243,6 +1533,12 @@ model LedgerEntry {
   reverses   LedgerEntry? @relation("LedgerReversal", fields: [reversesId], references: [id])
   reversedBy LedgerEntry? @relation("LedgerReversal")
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  syncId    String   @unique @default(dbgenerated("(gen_random_uuid())::text")) // identifiant global pour la synchronisation
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([at])
   @@index([sourceType, sourceId])
 }
@@ -1250,7 +1546,7 @@ model LedgerEntry {
 // ─────────────────────── Ressources humaines ───────────────────────
 
 model EmployeeContract {
-  id         String    @id @default(cuid())
+  id         String    @id @default(uuid())
   employeeId String
   type       String
   startDate  DateTime  @db.Date
@@ -1261,10 +1557,15 @@ model EmployeeContract {
   createdAt  DateTime  @default(now())
 
   employee Employee @relation(fields: [employeeId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model PayrollItem {
-  id            String          @id @default(cuid())
+  id            String          @id @default(uuid())
   employeeId    String
   period        String // AAAA-MM
   type          PayrollItemType
@@ -1279,12 +1580,16 @@ model PayrollItem {
 
   employee Employee @relation(fields: [employeeId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt DateTime @default(now()) @updatedAt
+  origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([employeeId, period])
 }
 
 // Bulletin de paie versionné : une régénération crée une nouvelle version.
 model Payslip {
-  id            String   @id @default(cuid())
+  id            String   @id @default(uuid())
   employeeId    String
   period        String
   version       Int
@@ -1303,12 +1608,18 @@ model Payslip {
   employee Employee  @relation(fields: [employeeId], references: [id])
   document Document? @relation(fields: [documentId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([employeeId, period, version])
 }
 
 // Éléments RH dont les règles détaillées restent à confirmer par l'administration.
 model AttendanceRecord {
-  id           String   @id @default(cuid())
+  id           String   @id @default(uuid())
   employeeId   String
   date         DateTime @db.Date
   status       String
@@ -1317,11 +1628,17 @@ model AttendanceRecord {
 
   employee Employee @relation(fields: [employeeId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([employeeId, date])
 }
 
 model LeaveRequest {
-  id          String         @id @default(cuid())
+  id          String         @id @default(uuid())
   employeeId  String
   type        String
   startDate   DateTime       @db.Date
@@ -1332,10 +1649,16 @@ model LeaveRequest {
   decidedAt   DateTime?
 
   employee Employee @relation(fields: [employeeId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model ShiftAssignment {
-  id           String   @id @default(cuid())
+  id           String   @id @default(uuid())
   employeeId   String
   startAt      DateTime
   endAt        DateTime
@@ -1343,10 +1666,16 @@ model ShiftAssignment {
   assignedById String
 
   employee Employee @relation(fields: [employeeId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
 model Evaluation {
-  id          String   @id @default(cuid())
+  id          String   @id @default(uuid())
   employeeId  String
   year        Int
   data        Json
@@ -1355,13 +1684,18 @@ model Evaluation {
 
   employee Employee @relation(fields: [employeeId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([employeeId, year])
 }
 
 // ─────────────────────── Notifications et documents ───────────────────────
 
 model Notification {
-  id              String    @id @default(cuid())
+  id              String    @id @default(uuid())
   recipientUserId String
   module          String // sert au badge du module
   type            String
@@ -1377,13 +1711,18 @@ model Notification {
 
   recipient User @relation(fields: [recipientUserId], references: [id])
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@unique([recipientUserId, dedupeKey])
   @@index([recipientUserId, module, readAt])
 }
 
 // Document généré ou déposé. Fichier stocké en privé, servi après contrôle d'accès.
 model Document {
-  id               String       @id @default(cuid())
+  id               String       @id @default(uuid())
   number           String       @unique
   type             DocumentType
   title            String
@@ -1404,6 +1743,10 @@ model Document {
   employee Employee? @relation(fields: [employeeId], references: [id])
   payslip  Payslip?
 
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt DateTime @default(now()) @updatedAt
+  origin    String   @default("online") // "local" (serveur de la clinique) ou "online"
+
   @@index([patientId, type])
   @@index([entityType, entityId])
 }
@@ -1415,4 +1758,111 @@ model StoredFile {
   mimeType  String
   sizeBytes Int
   createdAt DateTime @default(now())
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+}
+
+// ─────────────────────────── Cahier du patient (§9) ───────────────────────────
+
+enum TimelineType {
+  PATIENT
+  APPOINTMENT
+  VISIT
+  CONSULTATION
+  VITAL_SIGNS
+  PRESCRIPTION
+  DISPENSATION
+  LAB
+  TRANSFUSION
+  ADMISSION
+  BED
+  DISCHARGE
+  INVOICE
+  PAYMENT
+  EXIT_AUTHORIZATION
+  COVERAGE
+  CORRECTION
+}
+
+// Qui peut lire l'entrée : la caisse voit FINANCIAL, pas MEDICAL (§9 « chaque rôle ne voit que les entrées autorisées »).
+enum TimelineAudience {
+  MEDICAL
+  FINANCIAL
+  ADMINISTRATIVE
+}
+
+// Entrée du cahier : écrite par le serveur dans la même transaction que l'action ; jamais modifiée ni supprimée
+// (trigger SQL). Une correction ajoute une entrée qui renvoie à l'ancienne (correctsId).
+model PatientTimelineEntry {
+  id          String           @id @default(uuid())
+  patientId   String
+  at          DateTime         @default(now())
+  type        TimelineType
+  audience    TimelineAudience
+  summary     String
+  department  String?
+  authorId    String?
+  authorRole  String?
+  visitId     String?
+  admissionId String?
+  refType     String
+  refId       String
+  correctsId  String?
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online")
+
+  patient     Patient                @relation(fields: [patientId], references: [id])
+  corrects    PatientTimelineEntry?  @relation("TimelineCorrection", fields: [correctsId], references: [id])
+  correctedBy PatientTimelineEntry[] @relation("TimelineCorrection")
+
+  @@index([patientId, at])
+  @@index([refType, refId])
+}
+
+// ─────────────────────────── Synchronisation (§4) — préparée, pas encore activée ───────────────────────────
+
+// File d'envoi : alimentée par un trigger SQL sur chaque table, dans la même transaction que l'écriture.
+model SyncOutbox {
+  id        String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  seq       BigInt    @unique @default(autoincrement()) // ordre d'envoi
+  tableName String
+  rowId     String
+  operation String // INSERT, UPDATE, DELETE
+  payload   Json
+  origin    String    @default("online")
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+  attempts  Int       @default(0)
+  lastError String?
+
+  @@index([sentAt, seq])
+}
+
+// État de la synchronisation (dernier envoi, dernière réception…).
+model SyncState {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+// Conflit sur une fiche modifiable : la version locale l'emporte, l'autre est gardée ici pour l'administrateur.
+model SyncConflict {
+  id            String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  tableName     String
+  rowId         String
+  localPayload  Json
+  remotePayload Json
+  detectedAt    DateTime  @default(now())
+  resolvedAt    DateTime?
+  resolvedById  String?
+  resolution    String?
+
+  @@index([resolvedAt])
 }

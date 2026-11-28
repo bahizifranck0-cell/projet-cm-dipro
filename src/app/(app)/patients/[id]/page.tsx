@@ -24,6 +24,7 @@ import { LAB_STATUS, patientLabRequests } from "@/server/services/laboratory";
 import { fmtMoney, INVOICE_STATUS, openDebtsOf, patientAccount } from "@/server/services/billing";
 import { CreateInvoice } from "@/components/billing/billing-forms";
 import { PortalAccount } from "@/components/patients/portal-account";
+import { patientPortalEnabled } from "@/lib/features";
 
 export const metadata = { title: "Dossier patient" };
 const dateFmt = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" });
@@ -149,7 +150,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           { label: "Informations administratives", content: info },
         ]} />
       </Card>
-      {can(actor, "patients", "update") && (async () => {
+      {patientPortalEnabled() && can(actor, "patients", "update") && (async () => {
         const acc = await db.patientAccount.findUnique({ where: { patientId: p.id } });
         return <Card><h2 className="mb-3 text-lg font-semibold">Portail patient</h2><PortalAccount patientId={p.id} account={acc ? { username: acc.username, status: acc.status, lastLoginAt: acc.lastLoginAt ? fmtDateTime(acc.lastLoginAt) : null } : null} /></Card>;
       })()}

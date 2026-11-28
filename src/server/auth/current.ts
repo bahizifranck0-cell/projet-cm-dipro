@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { actorFromToken } from "../services/sessions";
 import { can, ForbiddenError, type Actor } from "./actor";
+import { setCurrentUser } from "../context";
 import type { Action, ModuleKey } from "./permissions";
 
 export const SESSION_COOKIE = "cmdpro_session";
@@ -59,6 +60,7 @@ export async function clearSessionCookie() {
 export async function actionActor(opts: { allowPasswordChange?: boolean } = {}): Promise<Actor> {
   const actor = await getActor();
   if (!actor) throw new ForbiddenError("Votre session a expiré. Reconnectez-vous.");
+  setCurrentUser(actor.userId);
   if (actor.mustChangePassword && !opts.allowPasswordChange) throw new ForbiddenError("Changez d'abord votre mot de passe provisoire.");
   return actor;
 }

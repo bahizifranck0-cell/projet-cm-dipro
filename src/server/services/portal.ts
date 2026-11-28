@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "../db";
+import { patientPortalEnabled } from "@/lib/features";
 import { assertCan, ValidationError, type Actor } from "../auth/actor";
 import { dummyVerify, hashPassword, passwordProblem, verifyPassword } from "../auth/password";
 import { audit } from "./audit";
@@ -11,6 +12,7 @@ const HOURS = 4;
 // ── Comptes du portail : créés par le secrétariat, séparés des comptes du personnel ──
 export async function createPatientAccount(actor: Actor, patientId: string, usernameRaw: string, password: string) {
   assertCan(actor, "patients", "update");
+  if (!patientPortalEnabled()) throw new ValidationError("Le portail patient n'est pas activé dans cet établissement.");
   const username = usernameRaw?.trim().toLowerCase();
   if (!username || !/^[a-z0-9._-]{3,40}$/.test(username)) throw new ValidationError("Identifiant : 3 à 40 caractères (lettres, chiffres, . _ -).", "username");
   const problem = passwordProblem(password);
@@ -44,6 +46,7 @@ export async function resetPatientPassword(actor: Actor, patientId: string, pass
 export type PortalSession = { accountId: string; patientId: string; mustChangePassword: boolean; sessionId: string };
 
 export async function portalLogin(usernameRaw: string, password: string, ip?: string | null) {
+  if (!patientPortalEnabled()) return { ok: false as const, error: "Le portail patient n'est pas activé." };
   const username = usernameRaw.trim().toLowerCase();
   if (!username || !password) return { ok: false as const, error: "Saisissez votre identifiant et votre mot de passe." };
   const since = new Date(Date.now() - LOCK_MINUTES * 60e3);
@@ -66,6 +69,7 @@ export async function portalLogin(usernameRaw: string, password: string, ip?: st
 
 /** Session du portail : jamais utilisable comme session du personnel (et inversement). */
 export async function portalSessionFromToken(token?: string): Promise<PortalSession | null> {
+  if (!patientPortalEnabled()) return null;
   if (!token) return null;
   const s = await db.session.findUnique({ where: { tokenHash: hashToken(token) }, include: { patientAccount: true } });
   if (!s?.patientAccount || s.revokedAt || s.expiresAt < new Date() || s.patientAccount.status !== "ACTIVE") return null;

@@ -3,6 +3,7 @@
 set -euo pipefail
 export DATABASE_URL="${E2E_DATABASE_URL:-postgresql://cmdpro:cmdpro_dev@localhost:5432/cmdpro_e2e_test}"
 export STORAGE_DIR="${E2E_STORAGE_DIR:-$(mktemp -d)}"
+export CMDPRO_PATIENT_PORTAL=1 # le portail reste testé, même désactivé en production
 export E2E_ADMIN_USER=superadmin E2E_ADMIN_PASS=AdminTest2026 COOKIE_SECURE=false
 ./scripts/test-db-reset.sh
 CMDPRO_ADMIN_USERNAME=$E2E_ADMIN_USER CMDPRO_ADMIN_PASSWORD=$E2E_ADMIN_PASS npx tsx scripts/create-super-admin.ts

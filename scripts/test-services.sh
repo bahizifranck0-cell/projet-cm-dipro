@@ -3,6 +3,7 @@
 set -uo pipefail
 : "${DATABASE_URL:?DATABASE_URL (base *_test) requis}"
 fail=0
+export CMDPRO_PATIENT_PORTAL=1 # le portail reste testé, même désactivé en production
 node --import tsx --test tests/unit/*.test.ts || fail=1
 for f in tests/services/*.test.ts; do
   ./scripts/test-db-reset.sh >/dev/null || exit 1

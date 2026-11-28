@@ -1,4 +1,5 @@
 import { permissionKey, type Action, type ModuleKey } from "./permissions";
+import { setCurrentUser } from "../context";
 
 /** Utilisateur authentifié qui effectue une opération. */
 export type Actor = {
@@ -35,6 +36,7 @@ export function can(actor: Actor, module: ModuleKey, action: Action): boolean {
 }
 
 export function assertCan(actor: Actor, module: ModuleKey, action: Action) {
+  setCurrentUser(actor.userId); // auteur des lignes créées par la suite de l'opération
   if (!can(actor, module, action)) throw new ForbiddenError();
 }
 
