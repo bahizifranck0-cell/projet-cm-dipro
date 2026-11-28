@@ -20,6 +20,7 @@ import { availableBeds } from "@/server/services/beds";
 import { AdmitButton } from "@/components/medical/hospital-forms";
 import { LabRequestForm } from "@/components/medical/lab-forms";
 import { LAB_STATUS, listLabTests } from "@/server/services/laboratory";
+import { PRESCRIPTION_STATUS } from "@/server/services/pharmacy";
 
 export const metadata = { title: "Consultation" };
 
@@ -94,7 +95,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <ul className="mb-4 space-y-2">{c.prescriptions.map((p) => {
           const doc = docs.find((d) => d.entityId === p.id);
           return (<li key={p.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-white/15 p-3">
-            <ul className="min-w-0 flex-1 text-sm">{p.items.map((i) => <li key={i.id}><strong>{i.medication}</strong>{[i.dosage, i.frequency, i.duration].filter(Boolean).length ? ` — ${[i.dosage, i.frequency, i.duration].filter(Boolean).join(", ")}` : ""}</li>)}</ul>
+            <ul className="min-w-0 flex-1 text-sm">{p.items.map((i) => <li key={i.id}><strong>{i.medication}</strong>{[i.dosage, i.frequency, i.duration, i.quantity && `${i.quantity} unité(s)`].filter(Boolean).length ? ` — ${[i.dosage, i.frequency, i.duration, i.quantity && `${i.quantity} unité(s)`].filter(Boolean).join(", ")}` : ""}</li>)}</ul>
+            {!editable && <Badge tone={p.status === "DISPENSED" ? "green" : p.status === "CANCELLED" ? "red" : p.status === "PARTIAL" ? "blue" : "amber"}>{PRESCRIPTION_STATUS[p.status]}</Badge>}
             {doc && <a href={`/fichiers/documents/${doc.id}`} target="_blank" className={buttonClass("secondary")}><FileText className="size-4" />PDF</a>}
             {editable && <RemovePrescription consultationId={c.id} id={p.id} />}
           </li>);

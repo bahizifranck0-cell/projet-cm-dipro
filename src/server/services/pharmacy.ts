@@ -8,6 +8,8 @@ import { notifyPermission } from "./notifications";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
 import { addTimelineEntry } from "./timeline";
+import { allergyConflicts, allergyMessage } from "./patients";
+import { recordPayment } from "./billing";
 
 const money = z.string().trim().regex(/^\d+([.,]\d{1,2})?$/, "Prix invalide (ex. 2.50).").transform((v) => v.replace(",", "."));
 const productInput = z.object({
@@ -49,8 +51,16 @@ export async function setProductActive(actor: Actor, id: string, active: boolean
   await audit(actor, { action: active ? "ACTIVATE" : "DEACTIVATE", module: "pharmacy", entityType: "Product", entityId: id });
 }
 
-/** Mouvement atomique : le stock ne peut jamais passer sous zéro, même avec deux postes simultanés. */
-async function move(tx: Tx, input: { productId: string; delta: number; type: "ENTRY" | "SALE" | "PATIENT_CONSUMPTION" | "ADJUSTMENT" | "REVERSAL"; reason?: string | null; userId: string; patientId?: string | null; saleId?: string; chargeId?: string; departmentId?: string | null; reversesId?: string }) {
+type MoveType = "ENTRY" | "SALE" | "PATIENT_CONSUMPTION" | "ADJUSTMENT" | "REVERSAL";
+export type LotInput = { lotNumber?: string | null; expiryDate?: string | null; purchasePrice?: string | null; salePrice?: string | null; supplier?: string | null };
+const today = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d; };
+
+/**
+ * Mouvement atomique : le stock ne peut jamais passer sous zéro, même avec deux postes simultanés.
+ * Stock par lot (§7) : une sortie prend d'abord le lot qui périme en premier (FEFO) ; un lot périmé n'est
+ * jamais délivré (seule une correction d'inventaire peut le sortir). Chaque mouvement garde sa répartition par lot.
+ */
+async function move(tx: Tx, input: { productId: string; delta: number; type: MoveType; reason?: string | null; userId: string; patientId?: string | null; saleId?: string; chargeId?: string; departmentId?: string | null; reversesId?: string; lot?: LotInput; lotId?: string }) {
   if (!Number.isInteger(input.delta) || input.delta === 0) throw new ValidationError("Quantité invalide.", "quantity");
   const rows = await tx.$queryRaw<{ quantityOnHand: number; name: string; minStockLevel: number }[]>`
     UPDATE "Product" SET "quantityOnHand" = "quantityOnHand" + ${input.delta}, "updatedAt" = now()
@@ -61,11 +71,59 @@ async function move(tx: Tx, input: { productId: string; delta: number; type: "EN
     if (!p || !p.active) throw new ValidationError("Produit introuvable ou retiré.");
     throw new ValidationError(`Stock insuffisant pour « ${p.name} » : ${p.quantityOnHand} disponible(s).`, "quantity");
   }
+  const parts = await lotSplit(tx, input, rows[0].name);
   const m = await tx.stockMovement.create({ data: {
     productId: input.productId, type: input.type, quantity: input.delta, balanceAfter: rows[0].quantityOnHand, reason: input.reason ?? null,
     userId: input.userId, patientId: input.patientId ?? null, saleId: input.saleId, chargeId: input.chargeId, departmentId: input.departmentId ?? null, reversesId: input.reversesId,
+    lots: { create: parts.map((x) => ({ lotId: x.lotId, quantity: x.quantity })) },
   } });
   return { movement: m, ...rows[0] };
+}
+
+/** Répartition par lot d'un mouvement (et mise à jour des quantités des lots). */
+async function lotSplit(tx: Tx, input: Parameters<typeof move>[1], name: string): Promise<{ lotId: string; quantity: number }[]> {
+  const bump = async (lotId: string, q: number) => {
+    const n = await tx.$executeRaw`UPDATE "ProductLot" SET "quantityOnHand" = "quantityOnHand" + ${q}, "updatedAt" = now() WHERE id = ${lotId} AND "quantityOnHand" + ${q} >= 0`;
+    if (!n) throw new ValidationError(`Quantité insuffisante dans le lot pour « ${name} ».`, "quantity");
+    return { lotId, quantity: q };
+  };
+  if (input.delta > 0) {
+    if (input.type === "REVERSAL" && input.reversesId) { // on remet dans les lots d'origine
+      const orig = await tx.stockMovementLot.findMany({ where: { movementId: input.reversesId } });
+      if (orig.length) return Promise.all(orig.map((o) => bump(o.lotId, -o.quantity)));
+    }
+    if (input.lotId) return [await bump(input.lotId, input.delta)];
+    const l = input.lot ?? {};
+    const lotNumber = l.lotNumber?.trim() || (input.type === "ENTRY" ? `SANS-N°-${new Date().toISOString().slice(0, 10)}` : "AJUSTEMENT");
+    const existing = await tx.productLot.findUnique({ where: { productId_lotNumber: { productId: input.productId, lotNumber } } });
+    if (existing) {
+      if (input.type === "ENTRY") await tx.productLot.update({ where: { id: existing.id }, data: { quantityReceived: { increment: input.delta } } });
+      return [await bump(existing.id, input.delta)];
+    }
+    const lot = await tx.productLot.create({ data: {
+      productId: input.productId, lotNumber, expiryDate: l.expiryDate ? new Date(`${l.expiryDate}T00:00:00Z`) : null, quantityReceived: input.delta, quantityOnHand: input.delta,
+      purchasePrice: l.purchasePrice ? new Prisma.Decimal(l.purchasePrice) : null, salePrice: l.salePrice ? new Prisma.Decimal(l.salePrice) : null, supplier: l.supplier?.trim() || null, receivedById: input.userId,
+    } });
+    return [{ lotId: lot.id, quantity: input.delta }];
+  }
+  if (input.lotId) return [await bump(input.lotId, input.delta)];
+  // Sortie FEFO ; les lots périmés ne sont délivrés à personne (une correction d'inventaire peut les retirer).
+  const dispensing = input.type === "SALE" || input.type === "PATIENT_CONSUMPTION";
+  const lots = await tx.$queryRaw<{ id: string; quantityOnHand: number; expiryDate: Date | null }[]>`
+    SELECT id, "quantityOnHand", "expiryDate" FROM "ProductLot" WHERE "productId" = ${input.productId} AND "quantityOnHand" > 0
+    ORDER BY "expiryDate" ASC NULLS LAST, "receivedAt" ASC FOR UPDATE`;
+  const usable = dispensing ? lots.filter((x) => !x.expiryDate || x.expiryDate >= today()) : lots;
+  let need = -input.delta; const out: { lotId: string; quantity: number }[] = [];
+  for (const x of usable) {
+    if (!need) break;
+    const take = Math.min(need, x.quantityOnHand);
+    out.push(await bump(x.id, -take)); need -= take;
+  }
+  if (need > 0) {
+    const expired = lots.filter((x) => x.expiryDate && x.expiryDate < today()).reduce((a, x) => a + x.quantityOnHand, 0);
+    throw new ValidationError(`Stock délivrable insuffisant pour « ${name} »${expired ? ` (${expired} unité${expired > 1 ? "s" : ""} périmée${expired > 1 ? "s" : ""} à retirer du stock)` : ""}.`, "quantity");
+  }
+  return out;
 }
 
 async function lowStockAlert(tx: Tx, productId: string, r: { quantityOnHand: number; name: string; minStockLevel: number }, actorId: string) {
@@ -80,38 +138,90 @@ async function lowStockAlert(tx: Tx, productId: string, r: { quantityOnHand: num
 
 const qty = z.coerce.number().int("Quantité entière attendue.").positive("La quantité doit être positive.");
 
-export async function stockEntry(actor: Actor, productId: string, quantity: unknown, reason?: string) {
+const lotInput = z.object({
+  lotNumber: opt(40), expiryDate: z.string().trim().optional().transform((v) => v || null).refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "Date de péremption invalide."),
+  purchasePrice: z.string().trim().optional().transform((v) => (v ? v.replace(",", ".") : null)).refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), "Prix d'achat invalide."),
+  salePrice: z.string().trim().optional().transform((v) => (v ? v.replace(",", ".") : null)).refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), "Prix de vente invalide."),
+  supplier: opt(120),
+});
+
+/** Entrée de lot (§7) : numéro, quantité, péremption, prix d'achat et de vente. Le prix de vente du lot devient le prix du produit. */
+export async function stockEntry(actor: Actor, productId: string, quantity: unknown, reason?: string, lotRaw: unknown = {}) {
   assertCan(actor, "pharmacy", "update");
   const q = parse(qty, quantity);
+  const lot = parse(lotInput, lotRaw ?? {});
+  if (lot.expiryDate && new Date(`${lot.expiryDate}T00:00:00Z`) < today()) throw new ValidationError("Ce lot est déjà périmé : il ne peut pas entrer en stock.", "expiryDate");
   await db.$transaction(async (tx) => {
-    const r = await move(tx, { productId, delta: q, type: "ENTRY", reason: reason?.trim() || "Entrée en stock", userId: actor.userId });
-    await audit(actor, { action: "STOCK_ENTRY", module: "pharmacy", entityType: "Product", entityId: productId, details: { quantity: q, balance: r.quantityOnHand } }, tx);
+    const r = await move(tx, { productId, delta: q, type: "ENTRY", reason: reason?.trim() || `Entrée du lot ${lot.lotNumber ?? "sans numéro"}`, userId: actor.userId, lot });
+    if (lot.salePrice) await tx.product.update({ where: { id: productId }, data: { price: new Prisma.Decimal(lot.salePrice) } });
+    await audit(actor, { action: "STOCK_ENTRY", module: "pharmacy", entityType: "Product", entityId: productId, details: { quantity: q, balance: r.quantityOnHand, lot: lot.lotNumber, expiry: lot.expiryDate, purchasePrice: lot.purchasePrice, salePrice: lot.salePrice } }, tx);
   });
+  await expiryAlerts();
+}
+
+/** Lots qui périment dans les `days` jours (ou déjà périmés) et ont encore du stock. */
+export async function expiringLots(days = 30) {
+  const limit = new Date(today().getTime() + days * 86400e3);
+  return db.productLot.findMany({ where: { quantityOnHand: { gt: 0 }, expiryDate: { not: null, lte: limit }, product: { active: true } }, include: { product: true }, orderBy: { expiryDate: "asc" } });
+}
+
+/** Alerte de péremption sous 30 jours (§7), une seule fois par lot. */
+export async function expiryAlerts() {
+  for (const l of await expiringLots(30)) {
+    const expired = l.expiryDate! < today();
+    await notifyPermission("pharmacy", "update", {
+      module: "pharmacy", type: "EXPIRY", title: `${expired ? "Lot périmé" : "Péremption proche"} : ${l.product.name}`,
+      body: `Lot ${l.lotNumber} — ${l.quantityOnHand} unité(s), ${expired ? "périmé depuis" : "périme le"} ${l.expiryDate!.toISOString().slice(0, 10)}`,
+      entityType: "ProductLot", entityId: l.id, link: `/pharmacie/produits/${l.productId}`, dedupeKey: `lot-exp:${l.id}:${expired ? "x" : "30"}`,
+    }, db, undefined);
+  }
+}
+
+/** Valeur du stock au prix d'achat (§6, pour la comptable), par devise ; les lots sans prix d'achat sont comptés à part. */
+export async function stockValue(actor: Actor) {
+  if (!can(actor, "pharmacy", "view") && !can(actor, "finance", "view")) throw new ForbiddenError();
+  const lots = await db.productLot.findMany({ where: { quantityOnHand: { gt: 0 }, product: { active: true } }, include: { product: { select: { currency: true, price: true } } } });
+  const by: Record<string, { purchase: Prisma.Decimal; sale: Prisma.Decimal; unpriced: number }> = {};
+  for (const l of lots) {
+    const c = (by[l.product.currency] ??= { purchase: new Prisma.Decimal(0), sale: new Prisma.Decimal(0), unpriced: 0 });
+    if (l.purchasePrice) c.purchase = c.purchase.add(l.purchasePrice.mul(l.quantityOnHand)); else c.unpriced += l.quantityOnHand;
+    c.sale = c.sale.add(l.product.price.mul(l.quantityOnHand));
+  }
+  return by;
 }
 
 /** Correction d'inventaire : motif obligatoire, auteur et date conservés. */
-export async function adjustStock(actor: Actor, productId: string, delta: unknown, reason: string) {
+export async function adjustStock(actor: Actor, productId: string, delta: unknown, reason: string, lotId?: string) {
   assertCan(actor, "pharmacy", "update");
   const d = parse(z.coerce.number().int("Quantité entière attendue.").refine((v) => v !== 0, "La correction ne peut pas être nulle."), delta);
   if (!reason?.trim()) throw new ValidationError("Le motif de la correction est obligatoire.", "reason");
   await db.$transaction(async (tx) => {
-    const r = await move(tx, { productId, delta: d, type: "ADJUSTMENT", reason: reason.trim(), userId: actor.userId });
+    if (lotId && !(await tx.productLot.findFirst({ where: { id: lotId, productId } }))) throw new ValidationError("Lot introuvable pour ce produit.", "lotId");
+    const r = await move(tx, { productId, delta: d, type: "ADJUSTMENT", reason: reason.trim(), userId: actor.userId, lotId: lotId || undefined });
     if (d < 0) await lowStockAlert(tx, productId, r, actor.userId);
     await audit(actor, { action: "STOCK_ADJUST", module: "pharmacy", entityType: "Product", entityId: productId, details: { delta: d, reason } }, tx);
   });
 }
 
 /** Cas 1 — vente directe : stock diminué, facture émise ; le paiement est enregistré à la caisse quand il est reçu. */
-export async function directSale(actor: Actor, itemsRaw: unknown, customerName?: string, patientId?: string) {
+export async function directSale(actor: Actor, itemsRaw: unknown, customerName?: string, patientId?: string, opts: { allergyOverride?: boolean } = {}) {
   assertCan(actor, "pharmacy", "create");
   const items = parse(z.array(z.object({ productId: z.string(), quantity: qty })).min(1, "Le panier est vide."), itemsRaw);
   const products = await db.product.findMany({ where: { id: { in: items.map((i) => i.productId) }, active: true } });
   if (products.length !== new Set(items.map((i) => i.productId)).size) throw new ValidationError("Un produit du panier n'est plus disponible.");
+  if (patientId && !opts.allergyOverride) {
+    const conflicts = await allergyConflicts(patientId, products.map((p) => p.name));
+    if (conflicts.length) throw new ValidationError(allergyMessage(conflicts));
+  }
+  return db.$transaction((tx) => saleTx(tx, actor, items, products, customerName, patientId));
+}
+
+async function saleTx(tx: Tx, actor: Actor, items: { productId: string; quantity: number }[], products: Awaited<ReturnType<typeof db.product.findMany>>, customerName?: string, patientId?: string, label = "Vente à la pharmacie") {
   const currencies = new Set(products.map((p) => p.currency));
   if (currencies.size > 1) throw new ValidationError("Le panier mélange USD et CDF : faites une vente par devise.");
   const currency = [...currencies][0] as Currency;
   const y = new Date().getUTCFullYear();
-  return db.$transaction(async (tx) => {
+  {
     const lines = items.map((i) => { const p = products.find((x) => x.id === i.productId)!; return { ...i, product: p, total: p.price.mul(i.quantity) }; });
     const total = lines.reduce((s, l) => s.add(l.total), new Prisma.Decimal(0));
     const sale = await tx.sale.create({ data: {
@@ -126,9 +236,82 @@ export async function directSale(actor: Actor, itemsRaw: unknown, customerName?:
       number: `FAC-${y}-${String(await nextNumber(`FAC-${y}`, tx)).padStart(5, "0")}`, type: "DIRECT_SALE", saleId: sale.id, patientId: patientId || null,
       currency, subtotal: total, total, status: "ISSUED", issuedAt: new Date(), issuedById: actor.userId,
     } });
-    if (patientId) await addTimelineEntry(tx, { patientId, type: "DISPENSATION", summary: `Vente à la pharmacie : ${lines.map((l) => `${l.product.name} × ${l.quantity}`).join(", ")} — facture ${invoice.number}`, refType: "Sale", refId: sale.id, actor, department: "Pharmacie" });
+    if (patientId) await addTimelineEntry(tx, { patientId, type: "DISPENSATION", summary: `${label} : ${lines.map((l) => `${l.product.name} × ${l.quantity}`).join(", ")} — facture ${invoice.number}`, refType: "Sale", refId: sale.id, actor, department: "Pharmacie" });
     await audit(actor, { action: "SALE", module: "pharmacy", entityType: "Sale", entityId: sale.id, details: { total: total.toString(), currency, invoice: invoice.number } }, tx);
-    return { sale, invoice };
+    return { sale, invoice, lines };
+  }
+}
+
+// ── Ordonnances → pharmacie (§7) ──
+export const PRESCRIPTION_STATUS = { PENDING: "En attente", PARTIAL: "Délivrée en partie", DISPENSED: "Délivrée", CANCELLED: "Annulée" } as const;
+
+/** File de la pharmacie : ordonnances signées à délivrer (le diagnostic n'est pas transmis). */
+export async function prescriptionQueue(actor: Actor, opts: { status?: "open" | "all"; take?: number } = {}) {
+  assertCan(actor, "pharmacy", "view");
+  const rows = await db.prescription.findMany({
+    where: { ...(opts.status === "all" ? {} : { status: { in: ["PENDING", "PARTIAL"] } }), OR: [{ consultationId: null }, { consultation: { status: "SIGNED" } }] },
+    orderBy: { createdAt: opts.status === "all" ? "desc" : "asc" }, take: Math.min(opts.take ?? 100, 300),
+    include: { items: { include: { product: true } }, patient: { include: { allergies: { where: { removedAt: null } } } } },
+  });
+  const prescribers = await db.employee.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.prescriberId))] } }, select: { id: true, firstName: true, lastName: true } });
+  const dr = Object.fromEntries(prescribers.map((e) => [e.id, `Dr ${e.lastName.toUpperCase()} ${e.firstName}`]));
+  return rows.map((r) => ({ ...r, prescriberName: dr[r.prescriberId] ?? "—" }));
+}
+
+const dispenseInput = z.object({
+  lines: z.array(z.object({ itemId: z.string().min(1), productId: z.string().min(1, "Choisissez le produit délivré."), quantity: qty })).min(1, "Indiquez au moins un médicament à délivrer."),
+  allergyOverride: z.coerce.boolean().default(false), pay: z.coerce.boolean().default(false),
+});
+
+/**
+ * Délivrance (totale ou partielle) d'une ordonnance : sortie de stock FEFO, facture de vente à la pharmacie,
+ * encaissement immédiat à la petite caisse pharmacie si demandé (§8 : les médicaments se paient à la délivrance).
+ */
+export async function dispensePrescription(actor: Actor, prescriptionId: string, raw: unknown) {
+  assertCan(actor, "pharmacy", "create");
+  const d = parse(dispenseInput, raw);
+  const rx = await db.prescription.findUnique({ where: { id: prescriptionId }, include: { items: true, consultation: { select: { status: true } } } });
+  if (!rx) throw new ValidationError("Ordonnance introuvable.");
+  if (rx.consultation && rx.consultation.status !== "SIGNED") throw new ValidationError("L'ordonnance n'est pas encore signée par le médecin.");
+  if (rx.status === "DISPENSED" || rx.status === "CANCELLED") throw new ValidationError(`Cette ordonnance est déjà ${rx.status === "DISPENSED" ? "délivrée" : "annulée"}.`);
+  for (const l of d.lines) {
+    const it = rx.items.find((i) => i.id === l.itemId);
+    if (!it) throw new ValidationError("Ligne d'ordonnance inconnue.");
+    if (it.quantity && it.dispensedQty + l.quantity > it.quantity) throw new ValidationError(`« ${it.medication} » : ${it.quantity - it.dispensedQty} unité(s) restent à délivrer.`, "quantity");
+  }
+  const products = await db.product.findMany({ where: { id: { in: d.lines.map((l) => l.productId) }, active: true } });
+  if (products.length !== new Set(d.lines.map((l) => l.productId)).size) throw new ValidationError("Un produit choisi n'est plus disponible.");
+  if (!d.allergyOverride) {
+    const conflicts = await allergyConflicts(rx.patientId, [...products.map((p) => p.name), ...rx.items.filter((i) => d.lines.some((l) => l.itemId === i.id)).map((i) => i.medication)]);
+    if (conflicts.length) throw new ValidationError(allergyMessage(conflicts));
+  }
+  const byProduct = new Map<string, number>();
+  for (const l of d.lines) byProduct.set(l.productId, (byProduct.get(l.productId) ?? 0) + l.quantity);
+  const result = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Prescription" WHERE id = ${prescriptionId} FOR UPDATE`;
+    const sale = await saleTx(tx, actor, [...byProduct].map(([productId, quantity]) => ({ productId, quantity })), products, undefined, rx.patientId, "Ordonnance délivrée");
+    for (const l of d.lines) await tx.prescriptionItem.update({ where: { id: l.itemId }, data: { dispensedQty: { increment: l.quantity }, productId: l.productId } });
+    const items = await tx.prescriptionItem.findMany({ where: { prescriptionId } });
+    const complete = items.every((i) => (i.quantity ? i.dispensedQty >= i.quantity : i.dispensedQty > 0));
+    await tx.prescription.update({ where: { id: prescriptionId }, data: { status: complete ? "DISPENSED" : "PARTIAL", dispensedAt: complete ? new Date() : null } });
+    await audit(actor, { action: "DISPENSE", module: "pharmacy", entityType: "Prescription", entityId: prescriptionId, details: { sale: sale.sale.number, invoice: sale.invoice.number, complete, allergyOverride: d.allergyOverride } }, tx);
+    return { ...sale, complete };
+  });
+  const payment = d.pay ? await recordPayment(actor, result.invoice.id, { amount: result.invoice.total.toString(), currency: result.invoice.currency }) : null;
+  return { ...result, payment };
+}
+
+export async function cancelPrescription(actor: Actor, prescriptionId: string, reason: string) {
+  if (!can(actor, "pharmacy", "update") && !can(actor, "consultations", "update")) throw new ForbiddenError();
+  if (!reason?.trim()) throw new ValidationError("Le motif est obligatoire.", "reason");
+  const rx = await db.prescription.findUnique({ where: { id: prescriptionId } });
+  if (!rx) throw new ValidationError("Ordonnance introuvable.");
+  if (rx.status === "DISPENSED" || rx.status === "CANCELLED") throw new ValidationError("Cette ordonnance ne peut plus être annulée.");
+  if (!can(actor, "pharmacy", "update") && rx.prescriberId !== actor.employeeId && !actor.isSuperAdmin) throw new ForbiddenError("Seul le prescripteur ou la pharmacie annule une ordonnance.");
+  await db.$transaction(async (tx) => {
+    await tx.prescription.update({ where: { id: prescriptionId }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: actor.userId, cancelReason: reason.trim() } });
+    await addTimelineEntry(tx, { patientId: rx.patientId, type: "PRESCRIPTION", summary: `Ordonnance annulée${rx.status === "PARTIAL" ? " (reste non délivré)" : ""} — ${reason.trim().slice(0, 150)}`, refType: "Prescription", refId: rx.id, actor, department: "Pharmacie" });
+    await audit(actor, { action: "CANCEL", module: "pharmacy", entityType: "Prescription", entityId: prescriptionId, details: { reason } }, tx);
   });
 }
 
@@ -182,7 +365,7 @@ export async function reverseConsumption(actor: Actor, movementId: string, reaso
 
 export async function productDetail(actor: Actor, id: string) {
   assertCan(actor, "pharmacy", "view");
-  const p = await db.product.findUnique({ where: { id }, include: { movements: { orderBy: { at: "desc" }, take: 100, include: { patient: true, reversedBy: true } } } });
+  const p = await db.product.findUnique({ where: { id }, include: { lots: { orderBy: [{ quantityOnHand: "desc" }, { expiryDate: "asc" }] }, movements: { orderBy: { at: "desc" }, take: 100, include: { patient: true, reversedBy: true, lots: { include: { lot: { select: { lotNumber: true } } } } } } } });
   if (!p) return null;
   const users = await db.user.findMany({ where: { id: { in: [...new Set(p.movements.map((m) => m.userId))] } }, select: { id: true, username: true } });
   return { ...p, userName: Object.fromEntries(users.map((u) => [u.id, u.username])) };

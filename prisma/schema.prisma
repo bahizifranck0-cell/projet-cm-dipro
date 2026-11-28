@@ -106,6 +106,14 @@ enum LabRequestStatus {
   CANCELLED
 }
 
+// §7 : En attente → Délivrée (totale ou partielle) ou Annulée.
+enum PrescriptionStatus {
+  PENDING
+  PARTIAL
+  DISPENSED
+  CANCELLED
+}
+
 enum StockMovementType {
   ENTRY
   SALE
@@ -681,12 +689,17 @@ model Consultation {
 }
 
 model Prescription {
-  id             String   @id @default(uuid())
+  id             String             @id @default(uuid())
   consultationId String?
   patientId      String
   prescriberId   String
   notes          String?
-  createdAt      DateTime @default(now())
+  status         PrescriptionStatus @default(PENDING)
+  dispensedAt    DateTime?
+  cancelledAt    DateTime?
+  cancelledById  String?
+  cancelReason   String?
+  createdAt      DateTime           @default(now())
 
   consultation Consultation?      @relation(fields: [consultationId], references: [id])
   patient      Patient            @relation(fields: [patientId], references: [id])
@@ -707,6 +720,8 @@ model PrescriptionItem {
   frequency      String?
   duration       String?
   instructions   String?
+  quantity       Int? // nombre d'unités à délivrer (facultatif : la pharmacie le fixe sinon)
+  dispensedQty   Int     @default(0)
 
   prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
   product      Product?     @relation(fields: [productId], references: [id])
@@ -1064,6 +1079,7 @@ model Product {
   saleItems         SaleItem[]
   charges           Charge[]
   prescriptionItems PrescriptionItem[]
+  lots              ProductLot[]
 
   // Traçabilité et synchronisation (cahier des charges §4, §12)
   createdById String?
@@ -1086,13 +1102,14 @@ model StockMovement {
   chargeId     String?           @unique
   reversesId   String?           @unique
 
-  product    Product        @relation(fields: [productId], references: [id])
-  department Department?    @relation(fields: [departmentId], references: [id])
-  patient    Patient?       @relation(fields: [patientId], references: [id])
-  sale       Sale?          @relation(fields: [saleId], references: [id])
-  charge     Charge?        @relation(fields: [chargeId], references: [id])
-  reverses   StockMovement? @relation("StockReversal", fields: [reversesId], references: [id])
-  reversedBy StockMovement? @relation("StockReversal")
+  product    Product            @relation(fields: [productId], references: [id])
+  department Department?        @relation(fields: [departmentId], references: [id])
+  patient    Patient?           @relation(fields: [patientId], references: [id])
+  sale       Sale?              @relation(fields: [saleId], references: [id])
+  charge     Charge?            @relation(fields: [chargeId], references: [id])
+  reverses   StockMovement?     @relation("StockReversal", fields: [reversesId], references: [id])
+  reversedBy StockMovement?     @relation("StockReversal")
+  lots       StockMovementLot[]
 
   // Traçabilité et synchronisation (cahier des charges §4, §12)
   createdAt   DateTime @default(now())
@@ -1101,6 +1118,54 @@ model StockMovement {
   origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 
   @@index([productId, at])
+}
+
+// Lot de médicament (§7) : numéro, quantité, péremption, prix d'achat et de vente.
+// Le stock du produit = somme des lots ; les sorties prennent d'abord le lot qui périme en premier (FEFO).
+model ProductLot {
+  id               String    @id @default(uuid())
+  productId        String
+  lotNumber        String
+  expiryDate       DateTime? @db.Date // null : lot repris d'avant l'étape 5 (péremption inconnue)
+  quantityReceived Int
+  quantityOnHand   Int // jamais < 0 (contrainte SQL)
+  purchasePrice    Decimal?  @db.Decimal(14, 2)
+  salePrice        Decimal?  @db.Decimal(14, 2)
+  supplier         String?
+  receivedAt       DateTime  @default(now())
+  receivedById     String?
+
+  product   Product            @relation(fields: [productId], references: [id])
+  movements StockMovementLot[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
+  @@unique([productId, lotNumber])
+  @@index([productId, expiryDate])
+}
+
+// Répartition d'un mouvement de stock entre les lots (ajout seul).
+model StockMovementLot {
+  id         String @id @default(uuid())
+  movementId String
+  lotId      String
+  quantity   Int // signé, comme le mouvement
+
+  movement StockMovement @relation(fields: [movementId], references: [id])
+  lot      ProductLot    @relation(fields: [lotId], references: [id])
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
+  @@index([movementId])
+  @@index([lotId])
 }
 
 // Vente directe au comptoir. Le paiement passe par la facture associée.

@@ -95,14 +95,19 @@ test("Scénario D — pharmacie : vente directe et consommation patient", async 
     await p.getByLabel("Photo").setInputFiles(png);
     await p.getByRole("button", { name: "Créer le produit" }).click();
     await p.waitForURL(/produits\/[0-9a-f-]{36}.*cree=1/);
-    await p.getByRole("button", { name: "Entrée en stock" }).click();
+    await p.getByRole("button", { name: "Entrée d'un lot" }).click();
     await p.getByRole("dialog").getByLabel("Quantité reçue *").fill("10");
+    await p.getByRole("dialog").getByLabel("N° de lot *").fill(`L-${tag}`);
+    await p.getByRole("dialog").getByLabel("Péremption *").fill(new Date(Date.now() + 400 * 86400e3).toISOString().slice(0, 10));
+    await p.getByRole("dialog").getByLabel("Prix d'achat (unité)").fill("0,20");
     await p.getByRole("dialog").getByRole("button", { name: "Enregistrer" }).click();
-    await p.getByRole("status").filter({ hasText: "Entrée en stock enregistrée." }).waitFor();
+    await p.getByRole("status").filter({ hasText: "Lot entré en stock." }).waitFor();
+    await p.locator("li", { hasText: `L-${tag}` }).first().waitFor();
     await p.getByText("10 unité").first().waitFor();
   });
   await t.test("boutique : panier et vente, facture transmise à la caisse", async () => {
     await p.goto(`${BASE}/pharmacie`);
+    await p.getByRole("tab", { name: "Boutique" }).click();
     await p.getByRole("button", { name: `Ajouter ${PRODUCT} au panier` }).click();
     await p.getByRole("button", { name: `Ajouter un ${PRODUCT}` }).click();
     await p.getByRole("button", { name: "Enregistrer la vente" }).click();

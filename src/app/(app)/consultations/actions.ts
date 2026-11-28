@@ -36,8 +36,8 @@ export async function saveConsultationAction(id: string, _: ActionState, fd: For
 export async function addPrescriptionAction(id: string, _: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const meds = fd.getAll("medication").map(String);
-    const items = meds.map((medication, i) => ({ medication, dosage: String(fd.getAll("dosage")[i] ?? ""), frequency: String(fd.getAll("frequency")[i] ?? ""), duration: String(fd.getAll("duration")[i] ?? "") })).filter((x) => x.medication.trim());
-    await cons.addPrescription(await actionActor(), id, items, str(fd, "notes"));
+    const items = meds.map((medication, i) => ({ medication, dosage: String(fd.getAll("dosage")[i] ?? ""), frequency: String(fd.getAll("frequency")[i] ?? ""), duration: String(fd.getAll("duration")[i] ?? ""), quantity: String(fd.getAll("quantity")[i] ?? "") })).filter((x) => x.medication.trim());
+    await cons.addPrescription(await actionActor(), id, items, str(fd, "notes"), { allergyOverride: fd.get("allergyOverride") === "on" });
     revalidatePath(`/consultations/${id}`);
     return "Ordonnance ajoutée. Elle sera éditée en PDF à la signature.";
   });

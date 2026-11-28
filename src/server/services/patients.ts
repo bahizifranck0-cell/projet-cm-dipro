@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Prisma, type AllergySeverity, type BloodGroup } from "@prisma/client";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import { assertCan, can, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
 import { normalizeName, phoneDigits } from "@/lib/normalize";
 import { audit } from "./audit";
@@ -254,3 +254,23 @@ export async function patientSummary(actor: Actor, patientId: string) {
   }
   return { patient: p, age: ageFrom(p.birthDate), bloodGroup: p.bloodGroup ? BLOOD_GROUP[p.bloodGroup] : null, allergies: p.allergies, lastVisit, balance };
 }
+
+/**
+ * Allergies du patient qui correspondent à un médicament (§7, étape 5) : comparaison sans accents ni casse,
+ * dans les deux sens (« Pénicilline » ↔ « Amoxicilline (pénicilline) », « Aspirine » ↔ « aspirine 500 mg »).
+ */
+export async function allergyConflicts(patientId: string, medications: string[], tx: Tx = db) {
+  const allergies = await tx.patientAllergy.findMany({ where: { patientId, removedAt: null } });
+  const out: { substance: string; severity: string; medication: string }[] = [];
+  for (const m of medications) {
+    const mm = normalizeName(m);
+    for (const a of allergies) {
+      const s = normalizeName(a.substance);
+      const w = mm.split(" ")[0];
+      if (s.length >= 3 && (mm.includes(s) || (w.length >= 4 && s.includes(w)))) out.push({ substance: a.substance, severity: ALLERGY_SEVERITY[a.severity], medication: m });
+    }
+  }
+  return out;
+}
+export const allergyMessage = (c: { substance: string; severity: string; medication: string }[]) =>
+  `Allergie signalée : ${[...new Set(c.map((x) => `${x.medication} ↔ ${x.substance} (${x.severity})`))].join(" ; ")}. Confirmez pour continuer malgré l'allergie.`;

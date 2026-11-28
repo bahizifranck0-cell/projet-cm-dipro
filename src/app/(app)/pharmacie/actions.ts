@@ -21,9 +21,9 @@ export async function updateProductAction(id: string, _: ActionState, fd: FormDa
 export async function stockAction(id: string, _: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const a = await actionActor();
-    if (fd.get("kind") === "adjust") await ph.adjustStock(a, id, str(fd, "quantity"), str(fd, "reason") ?? "");
-    else await ph.stockEntry(a, id, str(fd, "quantity"), str(fd, "reason"));
-    revalidatePath(`/pharmacie/produits/${id}`); r(); return fd.get("kind") === "adjust" ? "Correction enregistrée." : "Entrée en stock enregistrée.";
+    if (fd.get("kind") === "adjust") await ph.adjustStock(a, id, str(fd, "quantity"), str(fd, "reason") ?? "", str(fd, "lotId"));
+    else await ph.stockEntry(a, id, str(fd, "quantity"), str(fd, "reason"), { lotNumber: str(fd, "lotNumber"), expiryDate: str(fd, "expiryDate"), purchasePrice: str(fd, "purchasePrice"), salePrice: str(fd, "salePrice"), supplier: str(fd, "supplier") });
+    revalidatePath(`/pharmacie/produits/${id}`); r(); return fd.get("kind") === "adjust" ? "Correction enregistrée." : "Lot entré en stock.";
   });
 }
 export async function saleAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -44,4 +44,17 @@ export async function reverseAction(productId: string, movementId: string, _: Ac
 }
 export async function toggleProductAction(id: string, active: boolean, _: ActionState): Promise<ActionState> {
   return runAction(async () => { await ph.setProductActive(await actionActor(), id, active); revalidatePath(`/pharmacie/produits/${id}`); r(); return active ? "Produit réactivé." : "Produit retiré."; });
+}
+
+export async function dispenseAction(prescriptionId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const lines = fd.getAll("itemId").map(String).map((itemId) => ({ itemId, productId: str(fd, `product_${itemId}`) ?? "", quantity: str(fd, `qty_${itemId}`) ?? "" }))
+      .filter((l) => l.quantity && l.quantity !== "0");
+    const res = await ph.dispensePrescription(await actionActor(), prescriptionId, { lines, allergyOverride: fd.get("allergyOverride") === "on", pay: fd.get("pay") === "on" });
+    r(); revalidatePath("/caisse");
+    return `${res.complete ? "Ordonnance délivrée" : "Délivrance partielle enregistrée"} — facture ${res.invoice.number}${res.payment ? `, payée (reçu ${res.payment.number})` : " à régler à la caisse"}.`;
+  });
+}
+export async function cancelPrescriptionAction(prescriptionId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { await ph.cancelPrescription(await actionActor(), prescriptionId, str(fd, "reason") ?? ""); r(); return "Ordonnance annulée."; });
 }

@@ -6,8 +6,8 @@ import { createPdf, fields as pdfFields, section, paragraph, table, signature } 
 import { audit } from "./audit";
 import { chargeFromTariff } from "./charges";
 import { documentNumber, storeDocument } from "./documents";
-import { notify, userOfEmployee } from "./notifications";
-import { displayName, ageFrom } from "./patients";
+import { notify, notifyPermission, userOfEmployee } from "./notifications";
+import { allergyConflicts, allergyMessage, displayName, ageFrom } from "./patients";
 import { validateFormData, type FormField } from "./specialties";
 import { opt, parse } from "./validation";
 import { addTimelineEntry } from "./timeline";
@@ -128,12 +128,20 @@ export async function saveConsultation(actor: Actor, id: string, raw: unknown) {
   await audit(actor, { action: "UPDATE", module: "consultations", entityType: "Consultation", entityId: id });
 }
 
-const rxItem = z.object({ medication: z.string().trim().min(1, "Indiquez le médicament.").max(120), dosage: opt(80), frequency: opt(80), duration: opt(80), instructions: opt(300), productId: opt(40) });
+const rxItem = z.object({
+  medication: z.string().trim().min(1, "Indiquez le médicament.").max(120), dosage: opt(80), frequency: opt(80), duration: opt(80), instructions: opt(300), productId: opt(40),
+  quantity: z.union([z.literal("").transform(() => undefined), z.coerce.number().int("Quantité entière attendue.").positive("La quantité doit être positive.").max(10000)]).optional(),
+});
 
-export async function addPrescription(actor: Actor, consultationId: string, itemsRaw: unknown, notes?: string) {
+/** Ordonnance (§7) : une allergie connue du patient bloque la prescription, sauf confirmation explicite du médecin. */
+export async function addPrescription(actor: Actor, consultationId: string, itemsRaw: unknown, notes?: string, opts: { allergyOverride?: boolean } = {}) {
   assertCan(actor, "consultations", "update");
   const c = await ownDraft(actor, consultationId);
   const items = parse(z.array(rxItem).min(1, "Ajoutez au moins un médicament.").max(30), itemsRaw);
+  if (!opts.allergyOverride) {
+    const conflicts = await allergyConflicts(c.patientId, items.map((i) => i.medication));
+    if (conflicts.length) throw new ValidationError(allergyMessage(conflicts));
+  }
   const p = await db.prescription.create({ data: { consultationId, patientId: c.patientId, prescriberId: actor.employeeId!, notes: notes?.trim() || null, items: { create: items } } });
   await audit(actor, { action: "CREATE", module: "consultations", entityType: "Prescription", entityId: p.id, details: { items: items.length } });
   return p;
@@ -180,8 +188,11 @@ export async function signConsultation(actor: Actor, id: string, opts: { closeVi
     const base = { patientId: c.patientId, actor, visitId: c.visitId, department: c.specialty.name };
     await addTimelineEntry(tx, { ...base, type: "CONSULTATION", refType: "Consultation", refId: id,
       summary: c.specialty.confidential ? `Consultation ${c.specialty.name} (confidentielle) — Dr ${actor.displayName}` : `Consultation ${c.specialty.name} — Dr ${actor.displayName}${dx ? ` : ${dx}` : ""}` });
-    for (const pr of await tx.prescription.findMany({ where: { consultationId: id }, include: { _count: { select: { items: true } } } }))
+    for (const pr of await tx.prescription.findMany({ where: { consultationId: id }, include: { _count: { select: { items: true } } } })) {
       await addTimelineEntry(tx, { ...base, type: "PRESCRIPTION", refType: "Prescription", refId: pr.id, summary: `Ordonnance : ${pr._count.items} médicament${pr._count.items > 1 ? "s" : ""} — Dr ${actor.displayName}` });
+      // §7 : notification « nouvelle ordonnance » à la pharmacie, dès la signature
+      await notifyPermission("pharmacy", "create", { module: "pharmacy", type: "PRESCRIPTION", title: "Nouvelle ordonnance à délivrer", body: `${pr._count.items} médicament${pr._count.items > 1 ? "s" : ""} — Dr ${actor.displayName}`, entityType: "Prescription", entityId: pr.id, link: "/pharmacie?onglet=ordonnances", dedupeKey: `rx:${pr.id}` }, tx, actor.userId);
+    }
     if (visit.status === "IN_CONSULTATION") { // (un passage « ADMITTED » reste ouvert jusqu'à la sortie)
       if (referral) {
         await tx.visit.update({ where: { id: c.visitId }, data: { status: "ORIENTED", orientedToDepartmentId: referral.toDepartmentId, orientedToDoctorId: referral.toDoctorId } });

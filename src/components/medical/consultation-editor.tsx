@@ -61,16 +61,18 @@ export function PrescriptionForm({ id }: { id: string }) {
   return (
     <form action={action} key={state?.ok ? Math.random() : "rx"} className="space-y-3">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="grid gap-2 rounded-xl border border-white/15 p-3 sm:grid-cols-4">
-          <label className="block sm:col-span-4 lg:col-span-1"><span className="mb-1 block text-sm">Médicament {i + 1}</span><input name="medication" className="field" required={i === 0} /></label>
+        <div key={i} className="grid gap-2 rounded-xl border border-white/15 p-3 sm:grid-cols-5">
+          <label className="block sm:col-span-5 lg:col-span-1"><span className="mb-1 block text-sm">Médicament {i + 1}</span><input name="medication" className="field" required={i === 0} /></label>
           <label className="block"><span className="mb-1 block text-sm">Posologie</span><input name="dosage" className="field" /></label>
           <label className="block"><span className="mb-1 block text-sm">Fréquence</span><input name="frequency" className="field" /></label>
           <label className="block"><span className="mb-1 block text-sm">Durée</span><input name="duration" className="field" /></label>
+          <label className="block"><span className="mb-1 block text-sm">Quantité à délivrer</span><input name="quantity" type="number" min={1} className="field" /></label>
         </div>
       ))}
       <Button type="button" variant="ghost" onClick={() => setRows(rows + 1)}><Plus className="size-4" />Ajouter un médicament</Button>
       <Field label="Remarques" name="notes" state={state}><Input name="notes" state={state} /></Field>
       <FormMessage state={state} />
+      {state?.error?.startsWith("Allergie signalée") && <label className="flex items-start gap-2 rounded-xl border border-danger/50 bg-danger/10 p-3 text-sm"><input type="checkbox" name="allergyOverride" className="mt-0.5 size-4" />Je prescris malgré l&apos;allergie signalée (décision médicale, tracée).</label>}
       <SubmitButton variant="secondary">Ajouter l'ordonnance</SubmitButton>
     </form>
   );
