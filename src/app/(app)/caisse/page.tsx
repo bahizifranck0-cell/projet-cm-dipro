@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import type { Currency, InvoiceStatus } from "@prisma/client";
-import { ArrowDownCircle, ArrowUpCircle, History, PieChart, ReceiptText, Wallet } from "lucide-react";
+import type { CashRegister, Currency, InvoiceStatus } from "@prisma/client";
+import { ArrowDownCircle, ArrowUpCircle, History, PieChart, ReceiptText, Send, Wallet } from "lucide-react";
 import { requireActor } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
 import { INVOICE_STATUS, fmtMoney, listInvoices, patientsToInvoice } from "@/server/services/billing";
@@ -11,7 +11,7 @@ import { cashJournal } from "@/server/services/finance";
 import { todayBounds } from "@/lib/normalize";
 import { Badge, Card, EmptyState, PageHeader, StatCard } from "@/components/ui/card";
 import { CreateInvoice } from "@/components/billing/billing-forms";
-import { CloseSessionButton, OpenSessionButton, OperationButtons } from "@/components/cash/cash-forms";
+import { CloseSessionButton, ConfirmTransferForm, CorrectOperationButton, OpenSessionButton, OperationButtons } from "@/components/cash/cash-forms";
 import { buttonClass } from "@/components/ui/button-class";
 import { fmtDateTime } from "@/lib/labels";
 
@@ -19,32 +19,45 @@ import { fmtDateTime } from "@/lib/labels";
 // billetage à la clôture, historique, rapport) + factures et encaissements CMD Pro (onglet « Factures »).
 export const metadata = { title: "Caisse" };
 
-const VIEWS = { operations: "Opérations", factures: "Factures", historique: "Historique des sessions", rapport: "Rapport" } as const;
+const VIEWS = { operations: "Livre de caisse", versements: "Versements", factures: "Factures", historique: "Historique des sessions", rapport: "Rapport" } as const;
 type View = keyof typeof VIEWS;
 const PERIODS = { jour: "Aujourd'hui", semaine: "7 derniers jours", mois: "30 derniers jours" } as const;
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; statut?: string; vue?: string; devise?: string; periode?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; statut?: string; vue?: string; devise?: string; periode?: string; caisse?: string }> }) {
   const actor = await requireActor();
   const canCash = can(actor, "cash", "view") || can(actor, "finance", "view");
   if (!canCash && !can(actor, "billing", "view")) redirect("/acces-refuse");
   const sp = await searchParams;
   const currency: Currency = sp.devise === "CDF" ? "CDF" : "USD";
   const view: View = !canCash ? "factures" : sp.vue && sp.vue in VIEWS ? (sp.vue as View) : "operations";
-  const canWrite = can(actor, "cash", "create");
+  // §8 : les trois caisses. Chacun voit celles qu'il tient ; la direction et la finance les voient toutes (lecture).
+  const mine = cash.registersOf(actor);
+  const visible: CashRegister[] = mine.length && !can(actor, "finance", "view") && !can(actor, "expenses", "validate") ? mine : [...cash.REGISTERS];
+  const register: CashRegister = visible.includes(sp.caisse as CashRegister) ? (sp.caisse as CashRegister) : mine.length ? cash.defaultRegister(actor) : "MAIN";
+  const canWrite = can(actor, "cash", "create") && cash.canUseRegister(actor, register);
+  const small = cash.isSmall(register);
   const href = (p: Record<string, string | undefined>) => {
-    const q = new URLSearchParams(Object.entries({ vue: view, devise: currency, ...p }).filter(([, v]) => v) as [string, string][]);
+    const q = new URLSearchParams(Object.entries({ caisse: register, vue: view, devise: currency, ...p }).filter(([, v]) => v) as [string, string][]);
     return `/caisse?${q.toString()}`;
   };
 
-  const [session, toInvoice] = await Promise.all([canCash ? cash.currentSession(actor, currency) : null, patientsToInvoice(actor)]);
+  const [session, toInvoice, pending] = await Promise.all([canCash ? cash.currentSession(actor, currency, register) : null, patientsToInvoice(actor), canCash ? cash.listTransfers(actor, { status: "PENDING" }) : []]);
+  const label = cash.REGISTER_LABEL[register];
 
   return (<>
-    <PageHeader title="Caisse" subtitle={canCash ? (session ? `Session ${currency} ouverte` : `Aucune session ${currency} ouverte`) : "Factures à régler, encaissements et reçus"}
+    <PageHeader title={canCash ? label : "Caisse"} subtitle={canCash ? (session ? `Session ${currency} ouverte` : `Aucune session ${currency} ouverte`) : "Factures à régler, encaissements et reçus"}
       actions={canCash && canWrite && (session
-        ? <CloseSessionButton currency={currency} expected={Number(session.expected)} denominations={cash.DENOMINATIONS[currency]} />
-        : <OpenSessionButton currency={currency} />)} />
+        ? <CloseSessionButton register={register} currency={currency} expected={Number(session.expected)} openingFloat={Number(session.openingFloat)} small={small} denominations={cash.DENOMINATIONS[currency]} />
+        : <OpenSessionButton register={register} label={label} currency={currency} />)} />
 
     {canCash && <>
+      {visible.length > 1 && <nav aria-label="Caisses" className="scroll-area -mx-1 mb-3 flex gap-2 px-1 pb-1">
+        {visible.map((r) => (
+          <Link key={r} href={`/caisse?caisse=${r}&devise=${currency}`} aria-current={r === register ? "page" : undefined}
+            className={`inline-flex shrink-0 items-center gap-2 rounded-2xl border px-4 py-2 text-sm font-semibold ${r === register ? "border-brand-300 bg-brand-600/60 text-white" : "border-white/15 bg-white/5 text-ink/85 hover:bg-white/10"}`}>
+            {cash.REGISTER_LABEL[r]}{r === "MAIN" && pending.length > 0 && <span className="rounded-full bg-warning/30 px-2 text-xs">{pending.length} versement{pending.length > 1 ? "s" : ""}</span>}
+          </Link>))}
+      </nav>}
       <nav aria-label="Devise de la caisse" className="mb-4 inline-flex rounded-2xl border border-white/15 bg-white/5 p-1 backdrop-blur-md">
         {cash.CURRENCIES.map((c) => (
           <Link key={c} href={href({ devise: c })} aria-current={c === currency ? "page" : undefined}
@@ -65,18 +78,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
             <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-white sm:text-4xl">{fmtMoney(session.expected, currency)}</p>
             <p className="mt-1 text-xs text-white/80">Session ouverte {fmtDateTime(session.openedAt)} • {session.openedByName}</p>
           </div>
-          {canWrite && <div className="cash-rise" style={{ ["--i" as string]: 4 }}><OperationButtons currency={currency} categories={cash.CATEGORIES} methods={cash.METHODS} /></div>}
+          {canWrite && <div className="cash-rise" style={{ ["--i" as string]: 4 }}><OperationButtons register={register} small={small} currency={currency} categories={cash.CATEGORIES.IN} methods={cash.METHODS} /></div>}
+          {small && <p className="text-xs text-muted">Petite caisse : elle encaisse puis verse à la grande caisse ; elle ne paie aucune dépense.</p>}
         </section>
       ) : (
         <div className="cash-rise mb-6"><EmptyState title={`Aucune session ${currency} ouverte`}>
           <p className="mb-3 text-sm text-muted">Ouvrez une session de caisse avec un fond initial pour commencer.</p>
-          {canWrite && <OpenSessionButton currency={currency} big />}
+          {canWrite && <OpenSessionButton register={register} label={label} currency={currency} big />}
         </EmptyState></div>
       )}
 
       <nav aria-label="Vues de la caisse" className="scroll-area -mx-1 mb-4 flex gap-1 px-1 pb-1">
         {(Object.keys(VIEWS) as View[]).map((v) => {
-          const Icon = { operations: Wallet, factures: ReceiptText, historique: History, rapport: PieChart }[v];
+          const Icon = { operations: Wallet, versements: Send, factures: ReceiptText, historique: History, rapport: PieChart }[v];
           return (
             <Link key={v} href={href({ vue: v, q: undefined, statut: undefined })} aria-current={v === view ? "page" : undefined}
               className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition ${v === view ? "border-white/40 bg-white/15 text-white" : "border-transparent text-ink/80 hover:bg-white/8"}`}>
@@ -87,25 +101,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
       </nav>
     </>}
 
-    {view === "operations" && <Operations actor={actor} sessionId={session?.id} currency={currency} />}
+    {view === "operations" && <Operations actor={actor} sessionId={session?.id} currency={currency} canFix={canWrite} />}
+    {view === "versements" && <Transfers actor={actor} register={register} />}
     {view === "factures" && <Invoices actor={actor} toInvoice={toInvoice} q={sp.q} statut={sp.statut} vue={canCash ? "factures" : undefined} devise={canCash ? currency : undefined} />}
-    {view === "historique" && <Sessions actor={actor} />}
-    {view === "rapport" && <Report actor={actor} periode={sp.periode && sp.periode in PERIODS ? (sp.periode as keyof typeof PERIODS) : "jour"} href={href} />}
+    {view === "historique" && <Sessions actor={actor} register={register} />}
+    {view === "rapport" && <Report actor={actor} register={register} periode={sp.periode && sp.periode in PERIODS ? (sp.periode as keyof typeof PERIODS) : "jour"} href={href} />}
   </>);
 }
 
 type Actor = Awaited<ReturnType<typeof requireActor>>;
 
-async function Operations({ actor, sessionId, currency }: { actor: Actor; sessionId?: string; currency: Currency }) {
+async function Operations({ actor, sessionId, currency, canFix }: { actor: Actor; sessionId?: string; currency: Currency; canFix: boolean }) {
   if (!sessionId) return <p className="text-sm text-muted">Les opérations s&apos;affichent ici dès qu&apos;une session {currency} est ouverte. Les sessions passées sont dans « Historique des sessions ».</p>;
   const ops = await cash.listOperations(actor, { sessionId });
   return (<section aria-labelledby="ops-title">
     <h2 id="ops-title" className="mb-2 px-1 text-xs font-semibold tracking-wider text-muted uppercase">Opérations</h2>
-    {ops.length === 0 ? <EmptyState title="Aucune opération" /> : <OpList ops={ops} />}
+    {ops.length === 0 ? <EmptyState title="Aucune opération" /> : <OpList ops={ops} canFix={canFix} />}
   </section>);
 }
 
-function OpList({ ops }: { ops: Awaited<ReturnType<typeof cash.listOperations>> }) {
+function OpList({ ops, canFix }: { ops: Awaited<ReturnType<typeof cash.listOperations>>; canFix: boolean }) {
   return (
     <ul className="glass divide-y divide-white/10 overflow-hidden rounded-3xl">
       {ops.map((o, i) => (
@@ -118,14 +133,32 @@ function OpList({ ops }: { ops: Awaited<ReturnType<typeof cash.listOperations>> 
             <p className="text-xs text-muted">{fmtDateTime(o.createdAt)} • {cash.METHODS[o.method] ?? o.method} • {cash.categoryLabel(o.category)} • {o.createdByName}</p>
           </div>
           <p className={`shrink-0 font-semibold tabular-nums ${o.type === "IN" ? "text-[#b7f5d3]" : "text-[#ffc9c4]"}`}><span className="sr-only">{o.type === "IN" ? "Entrée de " : "Sortie de "}</span>{o.type === "IN" ? "+" : "−"}{fmtMoney(o.amount, o.currency)}</p>
+          {o.correction ? <Badge tone="gray">Corrigée ({o.correction.number})</Badge> : canFix && o.type === "IN" && cash.CATEGORIES.IN[o.category] && <CorrectOperationButton id={o.id} number={o.number} />}
         </li>
       ))}
     </ul>
   );
 }
 
-async function Sessions({ actor }: { actor: Actor }) {
-  const ss = await cash.listSessions(actor);
+async function Transfers({ actor, register }: { actor: Actor; register: CashRegister }) {
+  const ts = await cash.listTransfers(actor, register === "MAIN" ? {} : { register });
+  const canConfirm = register === "MAIN" && cash.canUseRegister(actor, "MAIN");
+  if (ts.length === 0) return <EmptyState title={register === "MAIN" ? "Aucun versement reçu des petites caisses." : "Aucun versement envoyé par cette caisse."} />;
+  return (
+    <ul className="space-y-3">{ts.map((t) => (
+      <li key={t.id} className="glass rounded-3xl p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-semibold">{t.number} — {cash.REGISTER_LABEL[t.fromRegister]} : {fmtMoney(t.amount, t.currency)}</p>
+          {t.status === "PENDING" ? <Badge tone="amber">À confirmer</Badge> : t.difference && !t.difference.isZero() ? <Badge tone="red">Reçu {fmtMoney(t.receivedAmount ?? 0, t.currency)} (écart {fmtMoney(t.difference, t.currency)})</Badge> : <Badge tone="green">Reçu</Badge>}
+        </div>
+        <p className="mt-1 text-sm text-muted">Envoyé {fmtDateTime(t.sentAt)} par {t.sentByName}{t.confirmedAt && <> • reçu {fmtDateTime(t.confirmedAt)} par {t.confirmedByName}</>}{t.note && <> • {t.note}</>}</p>
+        {t.status === "PENDING" && canConfirm && <div className="mt-3"><ConfirmTransferForm id={t.id} number={t.number} amount={t.amount.toString()} currency={t.currency} /></div>}
+      </li>))}</ul>
+  );
+}
+
+async function Sessions({ actor, register }: { actor: Actor; register: CashRegister }) {
+  const ss = await cash.listSessions(actor, 50, register);
   if (ss.length === 0) return <EmptyState title="Aucune session de caisse pour le moment." />;
   return (
     <ul className="space-y-3">{ss.map((s, i) => {
@@ -157,10 +190,10 @@ async function Sessions({ actor }: { actor: Actor }) {
   );
 }
 
-async function Report({ actor, periode, href }: { actor: Actor; periode: keyof typeof PERIODS; href: (p: Record<string, string | undefined>) => string }) {
+async function Report({ actor, register, periode, href }: { actor: Actor; register: CashRegister; periode: keyof typeof PERIODS; href: (p: Record<string, string | undefined>) => string }) {
   const to = new Date(), from = new Date();
   if (periode === "jour") from.setHours(0, 0, 0, 0); else from.setDate(from.getDate() - (periode === "semaine" ? 7 : 30));
-  const rows = await cash.cashReport(actor, from, to);
+  const rows = await cash.cashReport(actor, from, to, register);
   return (<section aria-labelledby="rapport-title">
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <h2 id="rapport-title" className="mr-2 text-lg font-semibold">Rapport de caisse</h2>

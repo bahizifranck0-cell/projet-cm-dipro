@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { openSync, readFileSync } from "node:fs";
 import type { Page } from "playwright";
 
 export const PORT = 3100;
@@ -10,7 +10,9 @@ export const ADMIN = { u: process.env.E2E_ADMIN_USER ?? "superadmin", p: process
 export async function startServer(): Promise<ChildProcess> {
   try { await fetch(`${BASE}/connexion`); throw new Error(`Le port ${PORT} est déjà occupé : arrêtez l'ancien serveur.`); }
   catch (e) { if ((e as Error).message.includes("déjà occupé")) throw e; }
-  const server = spawn("node_modules/.bin/next", ["start", "-p", String(PORT)], { stdio: "ignore", env: process.env, detached: true });
+  // E2E_SERVER_LOG=/chemin/fichier.log : journal du serveur pour comprendre une erreur côté serveur
+  const log = process.env.E2E_SERVER_LOG ? openSync(process.env.E2E_SERVER_LOG, "a") : null;
+  const server = spawn("node_modules/.bin/next", ["start", "-p", String(PORT)], { stdio: log === null ? "ignore" : ["ignore", log, log], env: process.env, detached: true });
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(`${BASE}/connexion`)).ok) return server; } catch {}
     await new Promise((r) => setTimeout(r, 500));

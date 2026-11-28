@@ -9,7 +9,7 @@ import { notify, notifyPermission } from "./notifications";
 import { displayName } from "./patients";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
-import { openSessionOf, recordInvoiceCash } from "./cash";
+import { openSessionOf, recordInvoiceCash, sessionForPayment } from "./cash";
 import { chargeFromTariff } from "./charges";
 import { addTimelineEntry } from "./timeline";
 
@@ -107,11 +107,13 @@ async function refreshDebt(tx: Tx, invoiceId: string) {
 }
 
 /** Paiement réellement reçu (espèces par défaut). Plusieurs paiements partiels possibles. */
-export async function recordPayment(actor: Actor, invoiceId: string, raw: { amount: string; currency: Currency; methodCode?: string; note?: string }) {
+export async function recordPayment(actor: Actor, invoiceId: string, raw: { amount: string; currency: Currency; methodCode?: string; reference?: string; note?: string }) {
   assertCan(actor, "cash", "create");
   const amount = parse(money.refine((v) => v.gt(0), "Le montant doit être positif."), raw.amount);
   const method = await db.paymentMethod.findFirst({ where: { code: raw.methodCode ?? "CASH", active: true } });
   if (!method) throw new ValidationError("Moyen de paiement non disponible.", "methodCode");
+  const reference = raw.reference?.trim().slice(0, 80) || null;
+  if (method.code === "MOBILE" && !reference) throw new ValidationError("La référence de la transaction mobile money est obligatoire.", "reference");
   const p = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
     const inv = await tx.invoice.findUnique({ where: { id: invoiceId } });
@@ -122,11 +124,12 @@ export async function recordPayment(actor: Actor, invoiceId: string, raw: { amou
     const balance = inv.total.sub(inv.amountPaid);
     if (inInvoice.gt(balance)) throw new ValidationError(`Le montant dépasse le reste à payer (${fmtMoney(balance, inv.currency)}). Rendez la monnaie au patient.`, "amount");
     const y = new Date().getUTCFullYear();
-    const session = await openSessionOf(raw.currency, tx); // Caisse : rattachement à la session ouverte de la devise reçue
-    const pay = await tx.payment.create({ data: { number: `REC-${y}-${String(await nextNumber(`REC-${y}`, tx)).padStart(5, "0")}`, invoiceId, amount, currency: raw.currency, exchangeRate: rate, amountInInvoiceCcy: inInvoice, methodCode: method.code, cashierId: actor.userId, cashSessionId: session?.id ?? null, note: raw.note?.trim() || null } });
+    // §8 : la caisse de la personne qui encaisse ; sinon pharmacie pour une vente de médicaments, réception sinon
+    const session = await sessionForPayment(tx, actor.userId, raw.currency, inv.saleId ? "PHARMACY" : "RECEPTION");
+    const pay = await tx.payment.create({ data: { number: `REC-${y}-${String(await nextNumber(`REC-${y}`, tx)).padStart(5, "0")}`, invoiceId, amount, currency: raw.currency, exchangeRate: rate, amountInInvoiceCcy: inInvoice, methodCode: method.code, cashierId: actor.userId, cashSessionId: session?.id ?? null, reference, note: raw.note?.trim() || null } });
     const isDebt = !!(await tx.debt.findUnique({ where: { invoiceId }, select: { id: true } }));
-    if (inv.patientId) await addTimelineEntry(tx, { patientId: inv.patientId, type: "PAYMENT", summary: `${isDebt ? "Remboursement de dette" : "Paiement"} de ${fmtMoney(amount, raw.currency)} (${method.name.toLowerCase()}) — reçu ${pay.number}, facture ${inv.number}`, refType: "Payment", refId: pay.id, actor, department: "Caisse" });
-    await recordInvoiceCash(tx, { paymentId: pay.id, sessionId: session?.id ?? null, type: "IN", category: isDebt ? "dette" : "facture", amount, currency: raw.currency, method: method.code === "CASH" ? "cash" : "transfer", description: `${isDebt ? "Remboursement de dette" : "Encaissement"} ${pay.number} — facture ${inv.number}`, userId: actor.userId });
+    if (inv.patientId) await addTimelineEntry(tx, { patientId: inv.patientId, type: "PAYMENT", summary: `${isDebt ? "Remboursement de dette" : "Paiement"} de ${fmtMoney(amount, raw.currency)} (${method.name.toLowerCase()}${reference ? ` réf. ${reference}` : ""}) — reçu ${pay.number}, facture ${inv.number}`, refType: "Payment", refId: pay.id, actor, department: "Caisse" });
+    await recordInvoiceCash(tx, { paymentId: pay.id, sessionId: session?.id ?? null, register: session?.register ?? (inv.saleId ? "PHARMACY" : "RECEPTION"), type: "IN", category: isDebt ? "dette" : "facture", amount, currency: raw.currency, method: method.code === "CASH" ? "cash" : method.code === "MOBILE" ? "mobile" : "transfer", description: `${isDebt ? "Remboursement de dette" : "Encaissement"} ${pay.number} — facture ${inv.number}`, userId: actor.userId });
     const paid = inv.amountPaid.add(inInvoice);
     await tx.invoice.update({ where: { id: invoiceId }, data: { amountPaid: paid, status: statusFor(inv.total, paid) } });
     await refreshDebt(tx, invoiceId);
@@ -143,18 +146,18 @@ export async function reversePayment(actor: Actor, paymentId: string, reason: st
   assertCan(actor, "finance", "validate");
   if (!reason?.trim()) throw new ValidationError("Le motif de l'extourne est obligatoire.", "reason");
   return db.$transaction(async (tx) => {
-    const p = await tx.payment.findUnique({ where: { id: paymentId }, include: { reversedBy: true, invoice: true } });
+    const p = await tx.payment.findUnique({ where: { id: paymentId }, include: { reversedBy: true, invoice: true, cashSession: { select: { register: true } } } });
     if (!p || p.amount.lte(0)) throw new ValidationError("Paiement introuvable.");
     if (p.reversedBy) throw new ValidationError("Ce paiement a déjà été extourné.");
     await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${p.invoiceId} FOR UPDATE`;
     const y = new Date().getUTCFullYear();
-    const session = await openSessionOf(p.currency, tx);
+    const session = await openSessionOf(p.currency, tx, p.cashSession?.register ?? (p.invoice.saleId ? "PHARMACY" : "RECEPTION")); // l'argent ressort de la caisse qui l'a reçu
     const rev = await tx.payment.create({ data: { number: `EXT-${y}-${String(await nextNumber(`EXT-${y}`, tx)).padStart(5, "0")}`, invoiceId: p.invoiceId, amount: p.amount.neg(), currency: p.currency, exchangeRate: p.exchangeRate, amountInInvoiceCcy: p.amountInInvoiceCcy.neg(), methodCode: p.methodCode, cashierId: actor.userId, cashSessionId: session?.id ?? null, reversalOfId: p.id, reversalReason: reason.trim() } });
     if (p.invoice.patientId) {
       const origEntry = await tx.patientTimelineEntry.findFirst({ where: { refType: "Payment", refId: p.id } });
       await addTimelineEntry(tx, { patientId: p.invoice.patientId, type: "CORRECTION", audience: "FINANCIAL", summary: `Paiement ${p.number} extourné (${fmtMoney(p.amount, p.currency)}) — ${reason.trim().slice(0, 150)}`, refType: "Payment", refId: rev.id, actor, department: "Caisse", correctsId: origEntry?.id });
     }
-    await recordInvoiceCash(tx, { paymentId: rev.id, sessionId: session?.id ?? null, type: "OUT", category: "extourne", amount: p.amount, currency: p.currency, method: p.methodCode === "CASH" ? "cash" : "transfer", description: `Extourne ${rev.number} de ${p.number} : ${reason.trim()}`, userId: actor.userId });
+    await recordInvoiceCash(tx, { paymentId: rev.id, sessionId: session?.id ?? null, register: session?.register ?? p.cashSession?.register ?? (p.invoice.saleId ? "PHARMACY" : "RECEPTION"), type: "OUT", category: "extourne", amount: p.amount, currency: p.currency, method: p.methodCode === "CASH" ? "cash" : p.methodCode === "MOBILE" ? "mobile" : "transfer", description: `Extourne ${rev.number} de ${p.number} : ${reason.trim()}`, userId: actor.userId });
     const paid = p.invoice.amountPaid.sub(p.amountInInvoiceCcy);
     await tx.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: paid, status: statusFor(p.invoice.total, paid) } });
     await refreshDebt(tx, p.invoiceId);

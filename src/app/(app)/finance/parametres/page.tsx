@@ -5,7 +5,8 @@ import { listApprovalRules, listCategories } from "@/server/services/finance";
 import { listRoles } from "@/server/services/roles";
 import { db } from "@/server/db";
 import { Alert, Card, PageHeader } from "@/components/ui/card";
-import { BillingActions as A, SimpleForm } from "@/components/billing/billing-forms";
+import { SimpleForm } from "@/components/billing/billing-forms";
+import * as A from "@/app/(app)/caisse/actions";
 import { Field, Input, Select } from "@/components/ui/form";
 import { fmtDateTime } from "@/lib/labels";
 

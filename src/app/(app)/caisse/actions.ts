@@ -15,7 +15,7 @@ export async function invoiceAction(patientId: string, _: ActionState, fd: FormD
   return r;
 }
 export async function paymentAction(id: string, _: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => { const p = await billing.recordPayment(await actionActor(), id, { amount: str(fd, "amount") ?? "", currency: (str(fd, "currency") ?? "USD") as Currency, note: str(fd, "note") }); inv(id); return `Paiement enregistré — reçu ${p.number}.`; });
+  return runAction(async () => { const p = await billing.recordPayment(await actionActor(), id, { amount: str(fd, "amount") ?? "", currency: (str(fd, "currency") ?? "USD") as Currency, methodCode: str(fd, "methodCode") ?? "CASH", reference: str(fd, "reference"), note: str(fd, "note") }); inv(id); return `Paiement enregistré — reçu ${p.number}.`; });
 }
 export async function invoicePdfAction(id: string, _: ActionState): Promise<ActionState> {
   return runAction(async () => { await billing.invoicePdf(await actionActor(), id); inv(id); return "Facture PDF générée."; });
@@ -57,13 +57,16 @@ export async function ruleAction(_: ActionState, fd: FormData): Promise<ActionSt
   return runAction(async () => { await fin.setApprovalRule(await actionActor(), str(fd, "roleId") ?? "", (str(fd, "currency") ?? "USD") as Currency, str(fd, "maxAmount") ?? null); revalidatePath("/finance/parametres"); return "Plafond enregistré."; });
 }
 export async function expenseAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => { const e = await fin.createExpense(await actionActor(), { departmentId: str(fd, "departmentId"), categoryId: str(fd, "categoryId"), description: str(fd, "description"), amount: str(fd, "amount"), currency: str(fd, "currency") }); revalidatePath("/finance/depenses"); return `Dépense ${e.number} soumise.`; });
+  return runAction(async () => { const e = await fin.createExpense(await actionActor(), { departmentId: str(fd, "departmentId"), categoryId: str(fd, "categoryId"), description: str(fd, "description"), beneficiary: str(fd, "beneficiary"), receiptRef: str(fd, "receiptRef"), amount: str(fd, "amount"), currency: str(fd, "currency") }); revalidatePath("/finance/depenses"); return `Dépense ${e.number} soumise au Directeur général.`; });
+}
+export async function salaryExpenseAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { const e = await fin.createSalaryExpense(await actionActor(), str(fd, "period") ?? "", (str(fd, "currency") ?? "USD") as Currency); revalidatePath("/finance/depenses"); return `Dépense ${e.number} (salaires) soumise au Directeur général.`; });
 }
 export async function decideExpenseAction(id: string, approve: boolean, _: ActionState): Promise<ActionState> {
-  return runAction(async () => { await fin.decideExpense(await actionActor(), id, approve); revalidatePath("/finance/depenses"); return approve ? "Dépense validée." : "Dépense refusée."; });
+  return runAction(async () => { await fin.decideExpense(await actionActor(), id, approve); revalidatePath("/finance/depenses"); return approve ? "Dépense approuvée." : "Dépense refusée."; });
 }
 export async function payExpenseAction(id: string, _: ActionState): Promise<ActionState> {
-  return runAction(async () => { await fin.payExpense(await actionActor(), id); revalidatePath("/finance/depenses"); return "Dépense payée et inscrite au journal."; });
+  return runAction(async () => { await fin.payExpense(await actionActor(), id); revalidatePath("/finance/depenses"); return "Dépense payée par la grande caisse et inscrite au journal."; });
 }
 export async function reconciliationAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => { const r = await fin.createReconciliation(await actionActor(), { period: str(fd, "period") ?? "", currency: (str(fd, "currency") ?? "USD") as Currency, counted: str(fd, "counted") ?? "", notes: str(fd, "notes") }); revalidatePath("/finance/journal"); return `Réconciliation enregistrée (écart : ${r.difference}).`; });

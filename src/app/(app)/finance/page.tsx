@@ -7,7 +7,7 @@ import { buttonClass } from "@/components/ui/button-class";
 import { fmtDateTime } from "@/lib/labels";
 
 export const metadata = { title: "Finance" };
-const TYPE = { REVENUE: "Recette", EXPENSE: "Dépense", REVERSAL: "Extourne" } as const;
+const TYPE = { REVENUE: "Recette", EXPENSE: "Dépense", REVERSAL: "Extourne", FUNDING: "Apport de fonds" } as const;
 export default async function Page({ searchParams }: { searchParams: Promise<{ periode?: string }> }) {
   const actor = await requirePage("finance", "view");
   const period = (await searchParams).periode ?? new Date(Date.now() + 2 * 3600e3).toISOString().slice(0, 7);

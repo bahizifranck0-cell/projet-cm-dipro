@@ -176,6 +176,19 @@ enum LedgerEntryType {
   REVENUE
   EXPENSE
   REVERSAL
+  FUNDING // apport de fonds : ni recette ni dépense (§8)
+}
+
+// Les trois caisses du §8 : petites caisses (réception, pharmacie) et grande caisse.
+enum CashRegister {
+  RECEPTION
+  PHARMACY
+  MAIN
+}
+
+enum TransferStatus {
+  PENDING
+  CONFIRMED
 }
 
 enum PayrollItemType {
@@ -1301,6 +1314,7 @@ model Payment {
   exchangeRate       Decimal? @db.Decimal(14, 4)
   amountInInvoiceCcy Decimal  @db.Decimal(14, 2)
   methodCode         String   @default("CASH")
+  reference          String? // §8 : référence de la transaction mobile money (Airtel Money…)
   cashierId          String
   cashSessionId      String?
   receivedAt         DateTime @default(now())
@@ -1326,18 +1340,19 @@ model Payment {
 
 // Session de caisse (module Caisse PREMIDIS) : une seule session ouverte par devise (index partiel SQL).
 model CashSession {
-  id             String    @id @default(uuid())
+  id             String       @id @default(uuid())
+  register       CashRegister @default(MAIN)
   cashierId      String
   currency       Currency
-  openedAt       DateTime  @default(now())
-  openingFloat   Decimal   @default(0) @db.Decimal(14, 2)
+  openedAt       DateTime     @default(now())
+  openingFloat   Decimal      @default(0) @db.Decimal(14, 2)
   closedAt       DateTime?
   closedById     String?
-  totalIn        Decimal?  @db.Decimal(14, 2)
-  totalOut       Decimal?  @db.Decimal(14, 2)
-  expectedAmount Decimal?  @db.Decimal(14, 2)
-  countedAmount  Decimal?  @db.Decimal(14, 2)
-  difference     Decimal?  @db.Decimal(14, 2)
+  totalIn        Decimal?     @db.Decimal(14, 2)
+  totalOut       Decimal?     @db.Decimal(14, 2)
+  expectedAmount Decimal?     @db.Decimal(14, 2)
+  countedAmount  Decimal?     @db.Decimal(14, 2)
+  difference     Decimal?     @db.Decimal(14, 2)
   denominations  Json?
   notes          String?
 
@@ -1350,7 +1365,7 @@ model CashSession {
   createdById String?
   origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 
-  @@index([currency, closedAt])
+  @@index([register, currency, closedAt])
 }
 
 enum CashOpType {
@@ -1361,20 +1376,24 @@ enum CashOpType {
 // Opération de caisse (entrée / sortie) : ajout seul (trigger SQL).
 // Les encaissements de factures et leurs extournes y sont inscrits automatiquement (paymentId).
 model CashOperation {
-  id          String     @id @default(uuid())
-  number      String     @unique
+  id          String       @id @default(uuid())
+  number      String       @unique
+  register    CashRegister @default(MAIN)
   sessionId   String?
   type        CashOpType
   category    String
-  amount      Decimal    @db.Decimal(14, 2)
+  amount      Decimal      @db.Decimal(14, 2)
   currency    Currency
-  method      String     @default("cash")
+  method      String       @default("cash")
   description String?
-  paymentId   String?    @unique
+  paymentId   String?      @unique
+  correctsId  String?      @unique // mouvement inverse : corrige une opération (jamais de suppression)
   createdById String
-  createdAt   DateTime   @default(now())
+  createdAt   DateTime     @default(now())
 
-  session CashSession? @relation(fields: [sessionId], references: [id])
+  session    CashSession?   @relation(fields: [sessionId], references: [id])
+  corrects   CashOperation? @relation("CashCorrection", fields: [correctsId], references: [id])
+  correction CashOperation? @relation("CashCorrection")
 
   // Traçabilité et synchronisation (cahier des charges §4, §12)
   updatedAt DateTime @default(now()) @updatedAt
@@ -1382,6 +1401,37 @@ model CashOperation {
 
   @@index([sessionId, createdAt])
   @@index([createdAt])
+}
+
+// Versement d'une petite caisse vers la grande caisse : sortie immédiate de la petite caisse,
+// entrée dans la grande caisse quand la comptable confirme avoir reçu l'argent (§8).
+model CashTransfer {
+  id               String         @id @default(uuid())
+  number           String         @unique
+  fromRegister     CashRegister
+  currency         Currency
+  amount           Decimal        @db.Decimal(14, 2)
+  status           TransferStatus @default(PENDING)
+  note             String?
+  fromSessionId    String
+  outOperationId   String         @unique
+  sentById         String
+  sentAt           DateTime       @default(now())
+  receivedAmount   Decimal?       @db.Decimal(14, 2)
+  difference       Decimal?       @db.Decimal(14, 2)
+  confirmedById    String?
+  confirmedAt      DateTime?
+  toSessionId      String?
+  inOperationId    String?        @unique
+  confirmationNote String?
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
+  @@index([status, fromRegister])
 }
 
 model CashReconciliation {
@@ -1479,23 +1529,27 @@ model ExpenseCategory {
 
 // Dépense de fonctionnement d'un service (jamais une consommation patient).
 model Expense {
-  id            String        @id @default(uuid())
-  number        String        @unique
-  departmentId  String
-  categoryId    String
-  description   String
-  amount        Decimal       @db.Decimal(14, 2)
-  currency      Currency
-  status        ExpenseStatus @default(DRAFT)
-  requestedById String
-  requestedAt   DateTime      @default(now())
-  decidedById   String?
-  decidedAt     DateTime?
-  decisionNote  String?
-  paidAt        DateTime?
-  paidById      String?
+  id              String        @id @default(uuid())
+  number          String        @unique
+  departmentId    String?
+  categoryId      String
+  description     String
+  beneficiary     String? // §8 : bénéficiaire
+  receiptRef      String? // §8 : numéro de pièce justificative
+  sourceRef       String?       @unique // ex. SALAIRES:2026-11:USD (une seule dépense de salaires par mois et devise)
+  cashOperationId String?       @unique // sortie de la grande caisse au paiement
+  amount          Decimal       @db.Decimal(14, 2)
+  currency        Currency
+  status          ExpenseStatus @default(DRAFT)
+  requestedById   String
+  requestedAt     DateTime      @default(now())
+  decidedById     String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  paidAt          DateTime?
+  paidById        String?
 
-  department Department      @relation(fields: [departmentId], references: [id])
+  department Department?     @relation(fields: [departmentId], references: [id])
   category   ExpenseCategory @relation(fields: [categoryId], references: [id])
 
   // Traçabilité et synchronisation (cahier des charges §4, §12)

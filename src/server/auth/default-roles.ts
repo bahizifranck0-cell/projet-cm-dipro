@@ -8,9 +8,9 @@ const all = ["view", "create", "update", "delete", "validate", "export"];
 export const DEFAULT_ROLES: { code: string; name: string; description: string; grants: Grant }[] = [
   {
     code: "DIRECTEUR_GENERAL", name: "Directeur général",
-    description: "Autorité opérationnelle : rapports, suivi, validation des crédits patients.",
+    description: "Autorité opérationnelle : rapports, suivi, approbation des dépenses et des sorties sans paiement.",
     // §6 : le Directeur général lit tous les modules (dont le cahier complet du patient)
-    grants: { dashboard: ["view"], reports: ["view", "export"], credit: ["view", "validate"], finance: ["view"], billing: ["view"], cash: ["view"], hr: ["view"], audit: ["view"], documents: ["view"],
+    grants: { dashboard: ["view"], reports: ["view", "export"], credit: ["view", "validate"], expenses: ["view", "validate"], finance: ["view"], billing: ["view"], cash: ["view"], hr: ["view"], audit: ["view"], documents: ["view"],
       patients: ["view"], reception: ["view"], appointments: ["view"], consultations: ["view"], laboratory: ["view"], pharmacy: ["view"], hospitalization: ["view"] },
   },
   {
@@ -21,12 +21,12 @@ export const DEFAULT_ROLES: { code: string; name: string; description: string; g
   {
     code: "FINANCE", name: "Finance / comptabilité",
     description: "Journaux, dépenses, recettes, dettes, réconciliations.",
-    grants: { dashboard: ["view"], finance: ["view", "create", "update", "validate", "export"], billing: ["view", "update", "export"], cash: ["view", "export"], credit: ["view"], hr: ["view"], reports: ["view", "export"], documents: ["view", "export"] },
+    grants: { dashboard: ["view"], finance: ["view", "create", "update", "validate", "export"], expenses: ["view", "create"], billing: ["view", "update", "export"], cash: ["view", "create", "update", "export"], credit: ["view"], hr: ["view"], reports: ["view", "export"], documents: ["view", "export"] },
   },
   {
-    code: "CAISSIER", name: "Caissier",
-    description: "Encaissements, reçus, demandes de crédit.",
-    grants: { dashboard: ["view"], cash: ["view", "create", "export"], billing: ["view"], credit: ["view", "create"], patients: ["view"], documents: ["view", "create"] },
+    code: "CAISSIER", name: "Caissière principale (grande caisse)",
+    description: "Grande caisse : versements des petites caisses, dépenses approuvées, salaires, encaissements, demandes de crédit.",
+    grants: { dashboard: ["view"], cash: ["view", "create", "update", "export"], expenses: ["view", "create"], finance: ["view"], billing: ["view"], credit: ["view", "create"], patients: ["view"], documents: ["view", "create"] },
   },
   {
     code: "RECEPTIONNISTE", name: "Réceptionniste",
@@ -61,11 +61,24 @@ export const DEFAULT_ROLES: { code: string; name: string; description: string; g
   {
     code: "RESP_PHARMACIE", name: "Responsable de la pharmacie",
     description: "Produits, stock, boutique, ventes et consommations.",
-    grants: { dashboard: ["view"], pharmacy: ["view", "create", "update", "delete", "export"], reports: ["view"] },
+    grants: { dashboard: ["view"], pharmacy: ["view", "create", "update", "delete", "export"], cash: ["view", "create"], billing: ["view"], reports: ["view"] }, // §8 : petite caisse pharmacie
   },
   {
     code: "PERSONNEL_ADMINISTRATIF", name: "Personnel administratif",
     description: "Tâches administratives autorisées.",
     grants: { dashboard: ["view"], documents: ["view"] },
   },
+];
+
+/**
+ * Droits ajoutés aux rôles DÉJÀ créés dans une base existante, une seule fois chacun (marqueur « roles.upgrade.<clé> »).
+ * Le Super Administrateur peut ensuite les retirer : une mise à jour déjà appliquée ne revient jamais.
+ */
+export const ROLE_UPGRADES: { key: string; grants: Record<string, Grant> }[] = [
+  { key: "trois-caisses-v1", grants: {
+    DIRECTEUR_GENERAL: { expenses: ["view", "validate"] },
+    FINANCE: { expenses: ["view", "create"], cash: ["create", "update"] },
+    CAISSIER: { expenses: ["view", "create"], cash: ["update"], finance: ["view"] },
+    RESP_PHARMACIE: { cash: ["view", "create"], billing: ["view"] },
+  } },
 ];

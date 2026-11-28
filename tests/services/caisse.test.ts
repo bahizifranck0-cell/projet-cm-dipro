@@ -30,22 +30,28 @@ test("ouverture : fond de caisse, une seule session par devise, droits vérifié
   assert.ok(await db.auditLog.findFirst({ where: { entityId: s.id, action: "OPEN" } }));
 });
 
-test("entrées et sorties : solde théorique = fond + entrées − sorties ; journal financier", async () => {
+test("entrées, correction par mouvement inverse : solde = fond + entrées − sorties ; apport hors recettes", async () => {
   await assert.rejects(cash.createOperation(nurse.actor, { type: "IN", currency: "USD", amount: "5", category: "apport", method: "cash" }), ForbiddenError);
   await assert.rejects(cash.createOperation(cashier.actor, { type: "IN", currency: "USD", amount: "0", category: "apport", method: "cash" }), ValidationError);
   await assert.rejects(cash.createOperation(cashier.actor, { type: "IN", currency: "USD", amount: "5", category: "loyer", method: "cash" }), /Catégorie/);
-  await assert.rejects(cash.createOperation(cashier.actor, { type: "OUT", currency: "USD", amount: "5", category: "transport", method: "cheque" }), /Méthode/);
+  await assert.rejects(cash.createOperation(cashier.actor, { type: "IN", currency: "USD", amount: "5", category: "other", method: "cheque" }), /Méthode/);
+  await assert.rejects(cash.createOperation(cashier.actor, { type: "OUT", currency: "USD", amount: "5", category: "transport", method: "cash" }), /Aucune sortie à la main/);
   const inOp = await cash.createOperation(cashier.actor, { type: "IN", currency: "USD", amount: "20", category: "apport", method: "cash", description: "Apport direction" });
-  const outOp = await cash.createOperation(cashier.actor, { type: "OUT", currency: "USD", amount: "7.50", category: "transport", method: "mobile" });
+  const wrong = await cash.createOperation(cashier.actor, { type: "IN", currency: "USD", amount: "8", category: "other", method: "mobile" });
   assert.match(inOp.number, /^CAI-\d{4}-\d{5}$/);
+  await assert.rejects(cash.correctOperation(cashier.actor, wrong.id, " "), /motif/);
+  const fix = await cash.correctOperation(cashier.actor, wrong.id, "Saisie en double");
+  await assert.rejects(cash.correctOperation(cashier.actor, wrong.id, "encore"), /déjà été corrigée/);
+  assert.equal(fix.type, "OUT"); assert.equal(fix.correctsId, wrong.id);
   const s = await cash.currentSession(cashier.actor, "USD");
-  assert.equal(s!.totalIn.toString(), "20"); assert.equal(s!.totalOut.toString(), "7.5"); assert.equal(s!.expected.toString(), "62.5");
+  assert.equal(s!.totalIn.toString(), "28"); assert.equal(s!.totalOut.toString(), "8"); assert.equal(s!.expected.toString(), "70");
   const l1 = await db.ledgerEntry.findFirstOrThrow({ where: { sourceType: "CASH_OPERATION", sourceId: inOp.id } });
-  const l2 = await db.ledgerEntry.findFirstOrThrow({ where: { sourceType: "CASH_OPERATION", sourceId: outOp.id } });
-  assert.equal(l1.type, "REVENUE"); assert.equal(l1.amount.toString(), "20");
-  assert.equal(l2.type, "EXPENSE"); assert.equal(l2.amount.toString(), "-7.5");
+  const l2 = await db.ledgerEntry.findFirstOrThrow({ where: { sourceType: "CASH_OPERATION", sourceId: wrong.id } });
+  const l3 = await db.ledgerEntry.findFirstOrThrow({ where: { sourceType: "CASH_CORRECTION", sourceId: fix.id } });
+  assert.equal(l1.type, "FUNDING", "un apport n'est pas une recette"); assert.equal(l1.amount.toString(), "20");
+  assert.equal(l2.type, "REVENUE"); assert.equal(l3.type, "REVERSAL"); assert.equal(l3.amount.toString(), "-8"); assert.equal(l3.reversesId, l2.id);
   const ops = await cash.listOperations(cashier.actor, { sessionId: s!.id });
-  assert.equal(ops.length, 2); assert.equal(ops[0].id, outOp.id, "plus récente en premier");
+  assert.equal(ops.length, 3); assert.equal(ops[0].id, fix.id, "plus récente en premier");
 });
 
 test("facturation → caisse : encaissement inscrit dans la session ouverte, extourne en sortie, sans double écriture au journal", async () => {
@@ -56,12 +62,12 @@ test("facturation → caisse : encaissement inscrit dans la session ouverte, ext
   assert.equal(pay.cashSessionId, s!.id);
   const op = await db.cashOperation.findUniqueOrThrow({ where: { paymentId: pay.id } });
   assert.equal(op.type, "IN"); assert.equal(op.category, "facture"); assert.equal(op.sessionId, s!.id);
-  assert.equal(s!.expected.toString(), "72.5");
+  assert.equal(s!.expected.toString(), "80");
   assert.equal(await db.ledgerEntry.count({ where: { sourceId: op.id } }), 0, "le journal est déjà écrit par la facturation");
   const rev = await billing.reversePayment(finance.actor, pay.id, "Erreur de saisie");
   const back = await db.cashOperation.findUniqueOrThrow({ where: { paymentId: rev.id } });
   assert.equal(back.type, "OUT"); assert.equal(back.category, "extourne"); assert.equal(back.amount.toString(), "10");
-  assert.equal((await cash.currentSession(cashier.actor, "USD"))!.expected.toString(), "62.5");
+  assert.equal((await cash.currentSession(cashier.actor, "USD"))!.expected.toString(), "70");
 });
 
 test("crédit patient : le remboursement d'une dette est classé « dette »", async () => {
@@ -84,21 +90,22 @@ test("sans session ouverte, l'encaissement reste possible (comme PREMIDIS) et n'
 test("clôture : billetage, compté, écart, notification à la Finance ; historique et rapport", async () => {
   await assert.rejects(cash.closeSession(nurse.actor, { currency: "USD", counts: {} }), ForbiddenError);
   await assert.rejects(cash.closeSession(cashier.actor, { currency: "USD", counts: { "100": "-1" } }), ValidationError);
-  const expected = (await cash.currentSession(cashier.actor, "USD"))!.expected; // 66.5 (62.5 + remboursement de 4)
-  assert.equal(expected.toString(), "66.5");
-  const closed = await cash.closeSession(cashier.actor, { currency: "USD", counts: { "50": "1", "10": "1", "5": "1", "1": "1" }, notes: "Fin de journée" });
-  assert.equal(closed.countedAmount!.toString(), "66"); assert.equal(closed.difference!.toString(), "-0.5");
-  assert.equal(closed.totalIn!.toString(), "34"); assert.equal(closed.totalOut!.toString(), "17.5");
+  const expected = (await cash.currentSession(cashier.actor, "USD"))!.expected; // 74 (70 + remboursement de 4)
+  assert.equal(expected.toString(), "74");
+  const closed = await cash.closeSession(cashier.actor, { currency: "USD", counts: { "50": "1", "20": "1", "1": "3" }, notes: "Fin de journée" });
+  assert.equal(closed.countedAmount!.toString(), "73"); assert.equal(closed.difference!.toString(), "-1");
+  assert.equal(closed.totalIn!.toString(), "42"); assert.equal(closed.totalOut!.toString(), "18");
   assert.deepEqual((closed.denominations as { denomination: number; count: number }[]).find((d) => d.denomination === 50), { denomination: 50, count: 1 });
   assert.ok(closed.closedAt); assert.equal(await cash.currentSession(cashier.actor, "USD"), null);
   const notif = await db.notification.findFirst({ where: { recipientUserId: finance.user.id, type: "cash_variance", entityId: closed.id } });
   assert.ok(notif, "la Finance est prévenue de l'écart");
+  assert.ok(await db.notification.findFirst({ where: { recipientUserId: dg.user.id, type: "cash_variance" } }), "le directeur aussi (§8)");
   assert.equal(await db.notification.count({ where: { recipientUserId: nurse.user.id, type: "cash_variance" } }), 0);
   await assert.rejects(cash.closeSession(cashier.actor, { currency: "USD", counts: {} }), /Aucune session/);
   const hist = await cash.listSessions(finance.actor);
   assert.ok(hist.some((h) => h.id === closed.id && h.closedByName));
   const usd = (await cash.cashReport(finance.actor, new Date(Date.now() - 86400e3), new Date(Date.now() + 1000)))[0];
-  assert.equal(usd.currency, "USD"); assert.equal(usd.totalIn.toString(), "34"); assert.equal(usd.totalOut.toString(), "17.5");
+  assert.equal(usd.currency, "USD"); assert.equal(usd.totalIn.toString(), "42"); assert.equal(usd.totalOut.toString(), "18");
   assert.ok(usd.inByCategory.some((c) => c.category === "apport")); assert.ok(usd.outByCategory.some((c) => c.category === "extourne"));
   await assert.rejects(cash.listSessions(nurse.actor), ForbiddenError);
 });

@@ -17,7 +17,7 @@ after(() => db.$disconnect());
 test("seed : 12 rôles du cahier des charges + Super Administrateur, relançable sans doublon", async () => {
   await freshSeed();
   assert.equal(await db.role.count(), 13);
-  assert.equal(await db.paymentMethod.count(), 1);
+  assert.equal(await db.paymentMethod.count(), 2, "espèces et mobile money (§8)");
 });
 
 test("connexion : succès journalisé, mauvais mot de passe refusé avec message générique", async () => {

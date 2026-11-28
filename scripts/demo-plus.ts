@@ -162,7 +162,8 @@ async function run(log: (m: string) => void) {
     if (serum) await ph.consumeForPatient(hp, { patientId: (await P("A")).id, productId: serum.id, quantity: 2, reason: "Perfusion (démo)" }).catch(() => undefined);
   });
 
-  await step("caisse", async () => !!(await db.cashOperation.findFirst({ where: { description: "Course moto pour prélèvements (démo)" } })), async () => {
+  // §8 : trois caisses — la petite caisse réception verse à la grande caisse, qui confirme.
+  await step("caisse", async () => !!(await db.cashOperation.findFirst({ where: { description: "Appoint de monnaie (démo)" } })), async () => {
     // Une session restée ouverte (ex. construction interrompue) est d'abord clôturée au montant attendu.
     const closeExact = async (currency: "USD" | "CDF", notes: string) => {
       const s = await cash.currentSession(cashA, currency);
@@ -179,18 +180,22 @@ async function run(log: (m: string) => void) {
     };
     const invE = await invoiceOf("E"), invB = await invoiceOf("B");
     const saleInv = await db.invoice.findFirst({ where: { type: "DIRECT_SALE", currency: "USD", status: "ISSUED", sale: { customerName: "Client de passage (fictif)" } }, orderBy: { createdAt: "asc" } }).catch(() => null);
-    await cash.openSession(cashA, { currency: "USD", openingFloat: "100", notes: "Session du matin (démo)" });
+    await cash.openSession(cashA, { register: "MAIN", currency: "USD", openingFloat: "100", notes: "Session du matin (démo)" });
     if (invE) await billing.recordPayment(cashA, invE.id, { amount: invE.total.sub(invE.amountPaid).toString(), currency: "USD" }).catch(() => undefined);
-    await cash.createOperation(cashA, { type: "OUT", currency: "USD", amount: "12", category: "transport", method: "cash", description: "Course moto pour prélèvements (démo)" });
-    await cash.createOperation(cashA, { type: "IN", currency: "USD", amount: "40", category: "apport", method: "cash", description: "Appoint de monnaie (démo)" });
+    await cash.createOperation(cashA, { register: "MAIN", type: "IN", currency: "USD", amount: "40", category: "apport", method: "cash", description: "Appoint de monnaie (démo)" });
     await closeExact("USD", "Clôture du matin (démo)");
-    await cash.openSession(cashA, { currency: "USD", openingFloat: "80", notes: "Session de l'après-midi (démo)" });
+    // Petite caisse réception : encaissement puis versement à la clôture
+    if (cash.canUseRegister(recep, "RECEPTION") && !(await cash.currentSession(recep, "USD", "RECEPTION"))) {
+      await cash.openSession(recep, { register: "RECEPTION", currency: "USD", openingFloat: "10", notes: "Petite caisse du matin (démo)" });
+      await cash.createOperation(recep, { register: "RECEPTION", type: "IN", currency: "USD", amount: "20", category: "other", method: "cash", description: "Frais de carte patient (démo)" });
+      await cash.closeSession(recep, { register: "RECEPTION", currency: "USD", counts: { "10": "1" }, transfer: "20", notes: "Clôture réception (démo)" });
+    }
+    await cash.openSession(cashA, { register: "MAIN", currency: "USD", openingFloat: "80", notes: "Session de l'après-midi (démo)" });
+    for (const t of await cash.listTransfers(cashA, { status: "PENDING" })) await cash.confirmTransfer(cashA, t.id, { received: t.amount.toString() }).catch(() => undefined);
     if (invB) await billing.recordPayment(cashA, invB.id, { amount: "5", currency: "USD" }).catch(() => undefined);
     if (saleInv) await billing.recordPayment(cashA, saleInv.id, { amount: saleInv.total.toString(), currency: "USD" }).catch(() => undefined);
-    await cash.createOperation(cashA, { type: "OUT", currency: "USD", amount: "7.50", category: "achats", method: "cash", description: "Fournitures de bureau (démo)" });
-    await cash.createOperation(cashA, { type: "IN", currency: "USD", amount: "15", category: "remboursement", method: "mobile", description: "Remboursement d'avance (démo)" });
-    await cash.openSession(cashA, { currency: "CDF", openingFloat: "50000", notes: "Caisse en francs (démo)" });
-    await cash.createOperation(cashA, { type: "OUT", currency: "CDF", amount: "8000", category: "electricite", method: "cash", description: "Unités d'électricité (démo)" });
+    await cash.createOperation(cashA, { register: "MAIN", type: "IN", currency: "USD", amount: "15", category: "remboursement", method: "mobile", description: "Remboursement d'avance (démo)" });
+    await cash.openSession(cashA, { register: "MAIN", currency: "CDF", openingFloat: "50000", notes: "Caisse en francs (démo)" });
   });
 
   await step("credits", async () => !!(await db.creditRequest.findFirst({ where: { reason: "Patient sans ressources, famille absente (démo)" } })), async () => {
@@ -208,11 +213,12 @@ async function run(log: (m: string) => void) {
     const depOf = (n: string) => (deps.find((d) => d.name.startsWith(n)) ?? deps[0]).id;
     const cat: Record<string, string> = {};
     for (const n of ["Fournitures médicales (démo)", "Carburant groupe électrogène (démo)", "Maintenance (démo)"]) cat[n] = (await fin.createCategory(finA, n)).id;
-    await fin.createExpense(finA, { departmentId: depOf("Laboratoire"), categoryId: cat["Fournitures médicales (démo)"], description: "Réactifs de laboratoire (démo)", amount: "120", currency: "USD" });
-    const e2 = await fin.createExpense(finA, { departmentId: depOf("Administration"), categoryId: cat["Carburant groupe électrogène (démo)"], description: "Gasoil 40 litres (démo)", amount: "60", currency: "USD" });
-    await fin.decideExpense(admin, e2.id, true); await fin.payExpense(finA, e2.id);
-    const e3 = await fin.createExpense(finA, { departmentId: depOf("Urgences"), categoryId: cat["Maintenance (démo)"], description: "Réparation d'un lit (démo)", amount: "25", currency: "USD" });
-    await fin.decideExpense(admin, e3.id, true);
+    // §8 : saisies par la grande caisse, approuvées par le directeur, payées par la grande caisse
+    await fin.createExpense(finA, { departmentId: depOf("Laboratoire"), categoryId: cat["Fournitures médicales (démo)"], description: "Réactifs de laboratoire (démo)", beneficiary: "Dépôt pharmaceutique de Goma (fictif)", receiptRef: "PF-1021", amount: "120", currency: "USD" });
+    const e2 = await fin.createExpense(finA, { departmentId: depOf("Administration"), categoryId: cat["Carburant groupe électrogène (démo)"], description: "Gasoil 40 litres (démo)", beneficiary: "Station du Lac (fictif)", receiptRef: "TK-5520", amount: "60", currency: "USD" });
+    await fin.decideExpense(dg, e2.id, true, "Groupe indispensable (démo)"); await fin.payExpense(finA, e2.id).catch(() => undefined);
+    const e3 = await fin.createExpense(finA, { departmentId: depOf("Urgences"), categoryId: cat["Maintenance (démo)"], description: "Réparation d'un lit (démo)", beneficiary: "Atelier Mugisha (fictif)", amount: "25", currency: "USD" });
+    await fin.decideExpense(dg, e3.id, true);
     await fin.createReconciliation(finA, { period: period(), currency: "USD", counted: "0", notes: "Réconciliation de démonstration" }).catch(() => undefined);
   });
 

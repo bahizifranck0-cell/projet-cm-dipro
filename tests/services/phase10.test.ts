@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { db } from "../../src/server/db";
 import { ForbiddenError } from "../../src/server/auth/actor";
 import * as billing from "../../src/server/services/billing";
+import * as cash from "../../src/server/services/cash";
 import * as fin from "../../src/server/services/finance";
 import * as hosp from "../../src/server/services/hospitalization";
 import { financialClearance } from "../../src/server/services/clearance";
@@ -128,21 +129,34 @@ test("extourne : réservée à la Finance, ligne négative liée, jamais deux fo
   await assert.rejects(db.payment.delete({ where: { id: p.id } }), /CMDPRO_IMMUTABLE/);
 });
 
-test("dépenses : saisie, plafond configurable, validation par un tiers, paiement au journal", async () => {
+test("dépenses : saisie par la grande caisse, approbation du directeur (plafond configurable), paiement par la grande caisse", async () => {
   const dep = await db.department.create({ data: { code: `LAB-${Date.now()}`, name: `Laboratoire ${Date.now()}` } });
   const cat = await fin.createCategory(finance.actor, "Réactifs");
-  const e = await fin.createExpense(finance.actor, { departmentId: dep.id, categoryId: cat.id, description: "Réactifs paludisme", amount: "150", currency: "USD" });
-  await assert.rejects(fin.decideExpense(finance.actor, e.id, true), /personne qui l'a saisie/);
-  const role = await db.role.findUniqueOrThrow({ where: { code: "FINANCE" } });
+  await assert.rejects(fin.createExpense(nurse.actor, { categoryId: cat.id, description: "x", beneficiary: "y", amount: "1", currency: "USD" }), ForbiddenError);
+  await assert.rejects(fin.createExpense(finance.actor, { departmentId: dep.id, categoryId: cat.id, description: "Réactifs paludisme", amount: "150", currency: "USD" }), /bénéficiaire/);
+  const e = await fin.createExpense(finance.actor, { departmentId: dep.id, categoryId: cat.id, description: "Réactifs paludisme", beneficiary: "Pharmacie Kivu Santé", receiptRef: "FAC-881", amount: "150", currency: "USD" });
+  assert.ok(await db.notification.findFirst({ where: { recipientUserId: dg.user.id, entityId: e.id } }), "le directeur est prévenu");
+  await assert.rejects(fin.decideExpense(finance2.actor, e.id, true), ForbiddenError, "seul le directeur approuve");
+  const role = await db.role.findUniqueOrThrow({ where: { code: "DIRECTEUR_GENERAL" } });
   await fin.setApprovalRule(admin.actor, role.id, "USD", "100");
-  await assert.rejects(fin.decideExpense(finance2.actor, e.id, true), /plafond/);
-  await fin.setApprovalRule(admin.actor, role.id, "USD", "500");
-  await assert.rejects(fin.payExpense(finance2.actor, e.id), /validée/);
-  await fin.decideExpense(finance2.actor, e.id, true);
+  await assert.rejects(fin.decideExpense(dg.actor, e.id, true), /plafond/);
+  await fin.setApprovalRule(admin.actor, role.id, "USD", "");
+  await assert.rejects(fin.payExpense(finance2.actor, e.id), /approuvée/);
+  await fin.decideExpense(dg.actor, e.id, true);
+  await assert.rejects(fin.payExpense(finance2.actor, e.id), /Ouvrez la grande caisse/);
+  await cash.openSession(finance2.actor, { register: "MAIN", currency: "USD", openingFloat: "100" });
+  await assert.rejects(fin.payExpense(finance2.actor, e.id), /Solde insuffisant/);
+  await cash.createOperation(finance2.actor, { register: "MAIN", type: "IN", currency: "USD", amount: "60", category: "apport", method: "cash" });
   await fin.payExpense(finance2.actor, e.id);
+  const paid = await db.expense.findUniqueOrThrow({ where: { id: e.id } });
+  const op = await db.cashOperation.findUniqueOrThrow({ where: { id: paid.cashOperationId! } });
+  assert.equal(op.register, "MAIN"); assert.equal(op.type, "OUT"); assert.equal(op.amount.toString(), "150");
+  assert.equal((await cash.currentSession(finance2.actor, "USD", "MAIN"))!.expected.toString(), "10", "le solde ne baisse qu'au paiement");
   const l = await db.ledgerEntry.findFirstOrThrow({ where: { sourceType: "EXPENSE", sourceId: e.id } });
   assert.equal(l.amount.toString(), "-150"); assert.equal(l.departmentId, dep.id);
+  assert.equal(await db.ledgerEntry.count({ where: { sourceId: op.id } }), 0, "pas de double écriture au journal");
   assert.equal(await db.charge.count({ where: { description: "Réactifs paludisme" } }), 0, "jamais confondue avec une prestation patient");
+  await cash.closeSession(finance2.actor, { register: "MAIN", currency: "USD", counts: { "10": "1" } });
 });
 
 test("réconciliation mensuelle et situation financière", async () => {

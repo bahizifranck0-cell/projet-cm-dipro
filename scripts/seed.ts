@@ -2,7 +2,7 @@
 // moyen de paiement « Espèces ». Peut être relancé sans risque (n'écrase rien).
 import { db } from "../src/server/db";
 import { MODULES, ACTION_LABELS } from "../src/server/auth/permissions";
-import { DEFAULT_ROLES } from "../src/server/auth/default-roles";
+import { DEFAULT_ROLES, ROLE_UPGRADES } from "../src/server/auth/default-roles";
 
 export async function seed(log = console.log) {
   let created = 0;
@@ -36,6 +36,21 @@ export async function seed(log = console.log) {
     log(`Rôle créé : ${r.name}`);
   }
 
+  // Droits ajoutés par une version plus récente aux rôles déjà en place (une seule fois chacun)
+  for (const u of ROLE_UPGRADES) {
+    const key = `roles.upgrade.${u.key}`;
+    if (await db.setting.findUnique({ where: { key } })) continue;
+    for (const [code, grants] of Object.entries(u.grants)) {
+      const role = await db.role.findUnique({ where: { code } });
+      if (!role) continue;
+      const ids = Object.entries(grants).flatMap(([m, acts]) => acts.map((a) => idOf(m, a)).filter(Boolean) as string[]);
+      await db.rolePermission.createMany({ data: ids.map((permissionId) => ({ roleId: role.id, permissionId })), skipDuplicates: true });
+    }
+    await db.setting.create({ data: { key, value: { at: new Date().toISOString() } } });
+    log(`Droits mis à jour : ${u.key}`);
+  }
+
+  await db.paymentMethod.upsert({ where: { code: "MOBILE" }, create: { code: "MOBILE", name: "Mobile money" }, update: {} }); // §8 : Airtel Money et autres, avec la référence
   await db.paymentMethod.upsert({ where: { code: "CASH" }, create: { code: "CASH", name: "Espèces" }, update: {} });
   log("Initialisation terminée.");
 }

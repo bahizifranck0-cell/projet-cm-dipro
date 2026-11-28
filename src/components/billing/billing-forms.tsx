@@ -38,7 +38,10 @@ export function PaymentForm({ id, currency, balance }: { id: string; currency: s
       <Field label="Montant reçu *" name="amount" state={state} hint={`Reste à payer : ${balance} ${currency}`}><Input name="amount" required inputMode="decimal" defaultValue={balance} state={state} /></Field>
       <Field label="Devise" name="currency" state={state}><Select name="currency" defaultValue={currency} state={state}><option value="USD">USD</option><option value="CDF">CDF</option></Select></Field>
     </div>
-    <p className="text-xs text-muted">Mode de paiement : espèces (seul moyen confirmé par l&apos;établissement).</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Mode de paiement" name="methodCode" state={state}><Select name="methodCode" defaultValue="CASH" state={state}><option value="CASH">Espèces</option><option value="MOBILE">Mobile money (Airtel Money…)</option></Select></Field>
+      <Field label="Référence mobile money" name="reference" state={state} hint="Obligatoire pour un paiement mobile money."><Input name="reference" state={state} /></Field>
+    </div>
     <Field label="Remarque" name="note" state={state}><Input name="note" state={state} /></Field>
     <FormMessage state={state} /><SubmitButton><Banknote className="size-4" />Enregistrer le paiement</SubmitButton>
   </form>);
