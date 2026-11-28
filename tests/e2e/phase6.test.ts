@@ -132,7 +132,7 @@ test("Phase 6 — spécialités, consultation, ordonnance, rendez-vous", async (
     await dent.getByText(/Signée le/).waitFor();
     assert.equal(await dent.getByRole("button", { name: "Signer la consultation" }).count(), 0);
     await dent.getByText("Obturation").waitFor();
-    const href = await dent.getByRole("link", { name: "PDF" }).first().getAttribute("href");
+    const href = await dent.getByRole("link", { name: "PDF", exact: true }).first().getAttribute("href");
     const res = await dent.request.get(`${BASE}${href}`);
     assert.equal(res.status(), 200);
     assert.equal(res.headers()["content-type"], "application/pdf");

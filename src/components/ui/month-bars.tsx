@@ -1,6 +1,6 @@
 "use client";
 // Histogramme mensuel à une série (évolution sur 12 mois) : barres fines arrondies à l'extrémité, posées sur la ligne de base,
-// espacement de 2 px, grille discrète, info-bulle au survol et au clavier, tableau des valeurs pour la lecture sans le graphique.
+// espacement de 2 px, grille discrète, info-bulle au survol ; les valeurs se lisent aussi dans le tableau (clavier, lecteur d'écran).
 // Couleur de série validée sur la surface sombre de l'application (#338ced, contraste ≥ 3:1).
 import { useState } from "react";
 
@@ -41,8 +41,7 @@ export function MonthBars({ title, points, format }: { title: string; points: Po
           return (
             <g key={p.key}>
               <path d={bar(x, p.value)} fill="#338ced" opacity={hover === null || hover === i ? 1 : 0.45} />
-              <rect x={PAD_L + i * slot} y={PAD_T} width={slot} height={plotH} fill="transparent" tabIndex={0} aria-label={`${p.label} : ${fmt(p.value)}`}
-                onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} />
+              <rect x={PAD_L + i * slot} y={PAD_T} width={slot} height={plotH} fill="transparent" onMouseEnter={() => setHover(i)} />
               {(i % 2 === 0 || points.length <= 6) && <text x={PAD_L + i * slot + slot / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="rgba(226,234,250,0.72)">{p.label}</text>}
             </g>
           );

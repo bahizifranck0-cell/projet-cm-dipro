@@ -110,7 +110,7 @@ test("Caisses — réception, versement, grande caisse, dépense", async (t) => 
     await c.getByText("Clôturée sans écart").first().waitFor();
     await c.getByText("Billetage").first().click();
     await c.getByText("50 × 1 = 50,00 USD").waitFor();
-    await c.getByRole("link", { name: "Rapport" }).click();
+    await c.getByRole("link", { name: "Rapport", exact: true }).click();
     await c.getByRole("heading", { name: "Rapport de caisse" }).waitFor();
     await c.getByText("Versement reçu d'une petite caisse").first().waitFor();
     assert.deepEqual(await axeViolations(c), []);

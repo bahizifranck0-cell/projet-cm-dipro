@@ -53,7 +53,7 @@ test("Scénario G — employé et paie", async (t) => {
     const n = await openAs(browser, errors, nurse.username);
     await n.getByRole("link", { name: "Mon dossier" }).click();
     await n.waitForURL(new RegExp(`/personnel/${nurse.empId}`));
-    const href = await n.getByRole("link", { name: "PDF" }).first().getAttribute("href");
+    const href = await n.getByRole("link", { name: "PDF", exact: true }).first().getAttribute("href");
     assert.equal((await n.request.get(`${BASE}${href}`)).status(), 200, "son bulletin");
     const c = await openAs(browser, errors, cashier.username);
     assert.equal((await c.request.get(`${BASE}${href}`)).status(), 403, "bulletin d'un autre employé");
