@@ -52,6 +52,7 @@ export async function dispenseAction(prescriptionId: string, _: ActionState, fd:
       .filter((l) => l.quantity && l.quantity !== "0");
     const res = await ph.dispensePrescription(await actionActor(), prescriptionId, { lines, allergyOverride: fd.get("allergyOverride") === "on", pay: fd.get("pay") === "on" });
     r(); revalidatePath("/caisse");
+    if (!res.invoice) return `${res.complete ? "Ordonnance délivrée" : "Délivrance partielle enregistrée"} — prise en charge par ${res.coveredBy} : rien à payer.`;
     return `${res.complete ? "Ordonnance délivrée" : "Délivrance partielle enregistrée"} — facture ${res.invoice.number}${res.payment ? `, payée (reçu ${res.payment.number})` : " à régler à la caisse"}.`;
   });
 }

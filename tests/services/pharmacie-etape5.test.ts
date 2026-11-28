@@ -77,7 +77,7 @@ test("ordonnance → pharmacie : en attente, délivrée en partie puis totalemen
   const r1 = await ph.dispensePrescription(pharma.actor, rx.id, { lines: [{ itemId: amox.id, productId: amoxId, quantity: "4" }], pay: true });
   assert.equal(r1.complete, false);
   assert.equal((await db.prescription.findUniqueOrThrow({ where: { id: rx.id } })).status, "PARTIAL");
-  assert.equal((await db.invoice.findUniqueOrThrow({ where: { id: r1.invoice.id } })).status, "PAID");
+  assert.equal((await db.invoice.findUniqueOrThrow({ where: { id: r1.invoice!.id } })).status, "PAID");
   assert.equal((await db.cashSession.findUniqueOrThrow({ where: { id: r1.payment!.cashSessionId! } })).register, "PHARMACY");
   const r2 = await ph.dispensePrescription(pharma.actor, rx.id, { lines: [{ itemId: amox.id, productId: amoxId, quantity: "2" }] });
   assert.equal(r2.complete, false, "paracétamol pas encore délivré");

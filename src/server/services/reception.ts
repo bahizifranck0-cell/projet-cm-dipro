@@ -118,6 +118,7 @@ export async function listQueue(actor: Actor, opts: { status?: "open" | "all" } 
       patient: { select: { id: true, patientNumber: true, firstName: true, lastName: true, postName: true, sex: true, birthDate: true } },
       orientedToDepartment: { select: { name: true } },
       orientedToDoctor: { select: { firstName: true, lastName: true } },
+      coverageVoucher: { select: { voucherNumber: true, company: { select: { name: true } } } },
     },
     take: 300,
   });

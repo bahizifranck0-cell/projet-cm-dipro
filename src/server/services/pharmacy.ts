@@ -10,6 +10,7 @@ import { opt, parse, req } from "./validation";
 import { addTimelineEntry } from "./timeline";
 import { allergyConflicts, allergyMessage } from "./patients";
 import { recordPayment } from "./billing";
+import { coverageOf } from "./companies";
 
 const money = z.string().trim().regex(/^\d+([.,]\d{1,2})?$/, "Prix invalide (ex. 2.50).").transform((v) => v.replace(",", "."));
 const productInput = z.object({
@@ -289,16 +290,31 @@ export async function dispensePrescription(actor: Actor, prescriptionId: string,
   for (const l of d.lines) byProduct.set(l.productId, (byProduct.get(l.productId) ?? 0) + l.quantity);
   const result = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Prescription" WHERE id = ${prescriptionId} FOR UPDATE`;
-    const sale = await saleTx(tx, actor, [...byProduct].map(([productId, quantity]) => ({ productId, quantity })), products, undefined, rx.patientId, "Ordonnance délivrée");
+    // §8 : patient pris en charge par une entreprise (bon sur le passage en cours) : rien à payer, frais portés au relevé
+    const visit = await tx.visit.findFirst({ where: { patientId: rx.patientId, status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } }, orderBy: { arrivedAt: "desc" } });
+    const cover = visit ? await coverageOf(tx, { visitId: visit.id }) : null;
+    const sale = cover ? await coveredDispense(tx, actor, [...byProduct], products, rx.patientId, visit!.id, cover) : await saleTx(tx, actor, [...byProduct].map(([productId, quantity]) => ({ productId, quantity })), products, undefined, rx.patientId, "Ordonnance délivrée");
     for (const l of d.lines) await tx.prescriptionItem.update({ where: { id: l.itemId }, data: { dispensedQty: { increment: l.quantity }, productId: l.productId } });
     const items = await tx.prescriptionItem.findMany({ where: { prescriptionId } });
     const complete = items.every((i) => (i.quantity ? i.dispensedQty >= i.quantity : i.dispensedQty > 0));
     await tx.prescription.update({ where: { id: prescriptionId }, data: { status: complete ? "DISPENSED" : "PARTIAL", dispensedAt: complete ? new Date() : null } });
-    await audit(actor, { action: "DISPENSE", module: "pharmacy", entityType: "Prescription", entityId: prescriptionId, details: { sale: sale.sale.number, invoice: sale.invoice.number, complete, allergyOverride: d.allergyOverride } }, tx);
-    return { ...sale, complete };
+    await audit(actor, { action: "DISPENSE", module: "pharmacy", entityType: "Prescription", entityId: prescriptionId, details: { sale: sale.sale?.number ?? null, invoice: sale.invoice?.number ?? null, company: cover?.company.code ?? null, complete, allergyOverride: d.allergyOverride } }, tx);
+    return { ...sale, complete, coveredBy: cover?.company.name ?? null };
   });
-  const payment = d.pay ? await recordPayment(actor, result.invoice.id, { amount: result.invoice.total.toString(), currency: result.invoice.currency }) : null;
+  const payment = d.pay && result.invoice ? await recordPayment(actor, result.invoice.id, { amount: result.invoice.total.toString(), currency: result.invoice.currency }) : null;
   return { ...result, payment };
+}
+
+/** Délivrance prise en charge : sortie de stock FEFO + prestation au nom de l'entreprise (relevé mensuel), sans facture patient. */
+async function coveredDispense(tx: Tx, actor: Actor, lines: [string, number][], products: Awaited<ReturnType<typeof db.product.findMany>>, patientId: string, visitId: string, cover: NonNullable<Awaited<ReturnType<typeof coverageOf>>>) {
+  for (const [productId, quantity] of lines) {
+    const p = products.find((x) => x.id === productId)!;
+    const charge = await tx.charge.create({ data: { patientId, visitId, source: "PRODUCT", sourceId: p.id, productId: p.id, description: p.name, quantity, unitPrice: p.price, currency: p.currency, total: p.price.mul(quantity), companyId: cover.companyId, voucherId: cover.id, createdById: actor.userId } });
+    const r = await move(tx, { productId: p.id, delta: -quantity, type: "PATIENT_CONSUMPTION", reason: `Ordonnance — prise en charge ${cover.company.name}`, userId: actor.userId, patientId, chargeId: charge.id });
+    await lowStockAlert(tx, p.id, r, actor.userId);
+  }
+  await addTimelineEntry(tx, { patientId, type: "DISPENSATION", summary: `Ordonnance délivrée (prise en charge ${cover.company.name}, bon ${cover.voucherNumber}) : ${lines.map(([id, q]) => `${products.find((x) => x.id === id)!.name} × ${q}`).join(", ")}`, refType: "Prescription", refId: visitId, actor, visitId, department: "Pharmacie" });
+  return { sale: null, invoice: null, lines: [] };
 }
 
 export async function cancelPrescription(actor: Actor, prescriptionId: string, reason: string) {

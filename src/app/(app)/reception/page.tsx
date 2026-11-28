@@ -9,6 +9,8 @@ import { Badge, EmptyState, PageHeader, StatCard } from "@/components/ui/card";
 import { buttonClass } from "@/components/ui/button-class";
 import { CancelVisitButton, OrientButton } from "@/components/patients/visit-dialogs";
 import { PrepayButton } from "@/components/patients/prepay";
+import { VoucherButton } from "@/components/patients/voucher";
+import { listCompanies } from "@/server/services/companies";
 import { consultationTariffs } from "@/server/services/lookups";
 import { db } from "@/server/db";
 import { getSetting } from "@/server/services/settings";
@@ -30,6 +32,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const required = await getSetting("consultations.prepaymentRequired");
   const prepaid = new Set((await db.charge.findMany({ where: { visitId: { in: queue.map((v) => v.id) }, source: "CONSULTATION", status: "ACTIVE", invoice: { status: "PAID" } }, select: { visitId: true } })).map((c) => c.visitId));
   const tariffs = canCash ? await consultationTariffs() : [];
+  const canVoucher = can(actor, "reception", "create");
+  const companies = canVoucher ? (await listCompanies(actor, { activeOnly: true })).map((c) => ({ id: c.id, name: c.name })) : [];
 
   return (
     <>
@@ -68,7 +72,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                     <Link href={`/patients/${v.patient.id}`} className="font-semibold hover:underline">{name}</Link>
                     {v.priority && <Badge tone="red">Urgent</Badge>}
                     <Badge tone={tone(v.status)}>{VISIT_STATUS_LABEL[v.status]}</Badge>
-                    {openable && required && (prepaid.has(v.id) ? <Badge tone="green">Consultation payée</Badge> : !v.priority && <Badge tone="amber">Consultation à payer</Badge>)}
+                    {v.coverageVoucher ? <Badge tone="green">Pris en charge : {v.coverageVoucher.company.name} (bon {v.coverageVoucher.voucherNumber})</Badge>
+                      : openable && required && (prepaid.has(v.id) ? <Badge tone="green">Consultation payée</Badge> : !v.priority && <Badge tone="amber">Consultation à payer</Badge>)}
                   </div>
                   <p className="mt-1 text-sm text-muted">
                     {v.patient.patientNumber}{age !== null && ` · ${age} an${age > 1 ? "s" : ""}`} · arrivé {v.arrivedAt.getTime() < today ? `le ${dayTime.format(v.arrivedAt)}` : `à ${time.format(v.arrivedAt)}`}
@@ -79,9 +84,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                   )}
                   {v.cancelReason && <p className="mt-1 text-sm text-[#ffd0d5]">Annulé : {v.cancelReason}</p>}
                 </div>
-                {(canOrient || canCash) && openable && (
+                {(canOrient || canCash || canVoucher) && openable && (
                   <div className="flex flex-wrap gap-2">
-                    {canCash && required && !prepaid.has(v.id) && !v.priority && <PrepayButton visitId={v.id} patientName={name} tariffs={tariffs} doctorId={v.orientedToDoctorId} />}
+                    {canVoucher && !v.coverageVoucher && !prepaid.has(v.id) && companies.length > 0 && <VoucherButton visitId={v.id} patientName={name} companies={companies} />}
+                    {canCash && required && !prepaid.has(v.id) && !v.priority && !v.coverageVoucher && <PrepayButton visitId={v.id} patientName={name} tariffs={tariffs} doctorId={v.orientedToDoctorId} />}
                     {canOrient && opts && <>
                     <OrientButton visitId={v.id} patientName={name} departments={opts.departments} doctors={opts.doctors}
                       initial={{ departmentId: v.orientedToDepartmentId, doctorId: v.orientedToDoctorId }} />

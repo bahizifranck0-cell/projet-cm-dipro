@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Prisma, type Currency, type InvoiceStatus } from "@prisma/client";
 import { db, type Tx } from "../db";
 import { assertCan, can, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
+import { setCurrentUser } from "../context";
 import { createPdf, fields as pdfFields, section, table, paragraph, signature } from "../pdf";
 import { audit } from "./audit";
 import { documentNumber, storeDocument } from "./documents";
@@ -9,7 +10,8 @@ import { notify, notifyPermission } from "./notifications";
 import { displayName } from "./patients";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
-import { openSessionOf, recordInvoiceCash, sessionForPayment } from "./cash";
+import { canUseRegister, openSessionOf, recordInvoiceCash, sessionForPayment } from "./cash";
+import { applyCoverage } from "./companies";
 import { chargeFromTariff } from "./charges";
 import { addTimelineEntry } from "./timeline";
 
@@ -24,8 +26,10 @@ export const INVOICE_STATUS: Record<InvoiceStatus, string> = { DRAFT: "Brouillon
 export async function currentRate(tx: Tx = db) {
   return (await tx.exchangeRate.findFirst({ orderBy: { effectiveAt: "desc" } }))?.rate ?? null;
 }
+/** §8 : le directeur saisit le taux de change (la Finance aussi) ; chaque taux est daté, chaque paiement garde le sien. */
 export async function setRate(actor: Actor, raw: string) {
-  assertCan(actor, "finance", "update");
+  if (!can(actor, "finance", "update") && !can(actor, "expenses", "validate")) throw new ForbiddenError("Le taux de change est saisi par le directeur ou la Finance.");
+  setCurrentUser(actor.userId);
   const rate = parse(money.refine((v) => v.gt(0), "Le taux doit être positif."), raw);
   await db.exchangeRate.create({ data: { rate, setById: actor.userId } });
   await audit(actor, { action: "RATE", module: "finance", entityType: "ExchangeRate", details: { rate: rate.toString() } });
@@ -74,9 +78,11 @@ const canInvoice = (a: Actor) => can(a, "billing", "create") || can(a, "cash", "
 export async function createPatientInvoice(actor: Actor, patientId: string, currency: Currency) {
   if (!canInvoice(actor)) throw new ForbiddenError();
   return db.$transaction(async (tx) => {
+    // §8 : les prestations d'un passage couvert par un bon vont au relevé de l'entreprise, pas au patient
+    await applyCoverage(tx, patientId);
     // Verrouille les prestations : deux caisses ne peuvent pas facturer deux fois la même chose
-    const charges = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Charge" WHERE "patientId" = ${patientId} AND status = 'ACTIVE' AND "invoiceId" IS NULL FOR UPDATE`;
-    if (!charges.length) throw new ValidationError("Aucune prestation à facturer pour ce patient.");
+    const charges = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Charge" WHERE "patientId" = ${patientId} AND status = 'ACTIVE' AND "invoiceId" IS NULL AND "companyId" IS NULL FOR UPDATE`;
+    if (!charges.length) throw new ValidationError("Aucune prestation à facturer pour ce patient (les prestations prises en charge par une entreprise vont sur son relevé).");
     const rows = await tx.charge.findMany({ where: { id: { in: charges.map((c) => c.id) } } });
     const rate = rows.some((c) => c.currency !== currency) ? await currentRate(tx) : null;
     let subtotal = D(0);
@@ -124,12 +130,14 @@ export async function recordPayment(actor: Actor, invoiceId: string, raw: { amou
     const balance = inv.total.sub(inv.amountPaid);
     if (inInvoice.gt(balance)) throw new ValidationError(`Le montant dépasse le reste à payer (${fmtMoney(balance, inv.currency)}). Rendez la monnaie au patient.`, "amount");
     const y = new Date().getUTCFullYear();
+    // §8 : la grande caisse reçoit les paiements des entreprises
+    if (inv.type === "COMPANY" && !canUseRegister(actor, "MAIN")) throw new ForbiddenError("Le paiement d'une entreprise est encaissé par la grande caisse.");
     // §8 : la caisse de la personne qui encaisse ; sinon pharmacie pour une vente de médicaments, réception sinon
-    const session = await sessionForPayment(tx, actor.userId, raw.currency, inv.saleId ? "PHARMACY" : "RECEPTION");
+    const session = inv.type === "COMPANY" ? await openSessionOf(raw.currency, tx, "MAIN") : await sessionForPayment(tx, actor.userId, raw.currency, inv.saleId ? "PHARMACY" : "RECEPTION");
     const pay = await tx.payment.create({ data: { number: `REC-${y}-${String(await nextNumber(`REC-${y}`, tx)).padStart(5, "0")}`, invoiceId, amount, currency: raw.currency, exchangeRate: rate, amountInInvoiceCcy: inInvoice, methodCode: method.code, cashierId: actor.userId, cashSessionId: session?.id ?? null, reference, note: raw.note?.trim() || null } });
     const isDebt = !!(await tx.debt.findUnique({ where: { invoiceId }, select: { id: true } }));
     if (inv.patientId) await addTimelineEntry(tx, { patientId: inv.patientId, type: "PAYMENT", summary: `${isDebt ? "Remboursement de dette" : "Paiement"} de ${fmtMoney(amount, raw.currency)} (${method.name.toLowerCase()}${reference ? ` réf. ${reference}` : ""}) — reçu ${pay.number}, facture ${inv.number}`, refType: "Payment", refId: pay.id, actor, department: "Caisse" });
-    await recordInvoiceCash(tx, { paymentId: pay.id, sessionId: session?.id ?? null, register: session?.register ?? (inv.saleId ? "PHARMACY" : "RECEPTION"), type: "IN", category: isDebt ? "dette" : "facture", amount, currency: raw.currency, method: method.code === "CASH" ? "cash" : method.code === "MOBILE" ? "mobile" : "transfer", description: `${isDebt ? "Remboursement de dette" : "Encaissement"} ${pay.number} — facture ${inv.number}`, userId: actor.userId });
+    await recordInvoiceCash(tx, { paymentId: pay.id, sessionId: session?.id ?? null, register: session?.register ?? (inv.type === "COMPANY" ? "MAIN" : inv.saleId ? "PHARMACY" : "RECEPTION"), type: "IN", category: isDebt ? "dette" : "facture", amount, currency: raw.currency, method: method.code === "CASH" ? "cash" : method.code === "MOBILE" ? "mobile" : "transfer", description: `${isDebt ? "Remboursement de dette" : "Encaissement"} ${pay.number} — facture ${inv.number}`, userId: actor.userId });
     const paid = inv.amountPaid.add(inInvoice);
     await tx.invoice.update({ where: { id: invoiceId }, data: { amountPaid: paid, status: statusFor(inv.total, paid) } });
     await refreshDebt(tx, invoiceId);
@@ -273,7 +281,7 @@ export async function openDebtsOf(patientId: string) {
 
 export async function getInvoice(actor: Actor, id: string) {
   if (!["billing", "cash", "credit", "finance"].some((m) => can(actor, m as "billing", "view"))) throw new ForbiddenError();
-  return db.invoice.findUnique({ where: { id }, include: { patient: true, sale: { include: { items: { include: { product: true } } } }, charges: { orderBy: { createdAt: "asc" }, include: { department: true } }, payments: { orderBy: { receivedAt: "asc" }, include: { reversedBy: true } }, discounts: true, creditRequests: true, debt: true } });
+  return db.invoice.findUnique({ where: { id }, include: { patient: true, company: true, sale: { include: { items: { include: { product: true } } } }, charges: { orderBy: { createdAt: "asc" }, include: { department: true, patient: { select: { firstName: true, lastName: true, postName: true, patientNumber: true } } } }, payments: { orderBy: { receivedAt: "asc" }, include: { reversedBy: true } }, discounts: true, creditRequests: true, debt: true } });
 }
 
 export async function listInvoices(actor: Actor, f: { status?: "open" | InvoiceStatus; q?: string }) {

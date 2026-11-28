@@ -29,11 +29,11 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const invDoc = docs.find((d) => d.entityType === "Invoice");
   const lines = inv.type === "DIRECT_SALE"
     ? inv.sale!.items.map((i) => ({ id: i.id, d: i.product.name, s: "Pharmacie", q: String(i.quantity), u: fmtMoney(i.unitPrice, inv.currency), t: fmtMoney(i.total, inv.currency) }))
-    : inv.charges.map((c) => ({ id: c.id, d: c.description, s: c.department?.name ?? "—", q: c.quantity.toString(), u: fmtMoney(c.unitPrice, c.currency), t: fmtMoney(c.amountInInvoiceCcy ?? c.total, inv.currency) }));
+    : inv.charges.map((c) => ({ id: c.id, d: inv.type === "COMPANY" && c.patient ? `${c.description} — ${displayName(c.patient)} (${c.createdAt.toLocaleDateString("fr-FR")})` : c.description, s: c.department?.name ?? "—", q: c.quantity.toString(), u: fmtMoney(c.unitPrice, c.currency), t: fmtMoney(c.amountInInvoiceCcy ?? c.total, inv.currency) }));
   return (<div className="space-y-5">
     <Link href="/caisse" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />Caisse</Link>
     {sp.creee && <Alert tone="success">Facture établie. Elle n&apos;est pas encore payée : enregistrez le paiement à réception de l&apos;argent.</Alert>}
-    <PageHeader title={`Facture ${inv.number}`} subtitle={`${inv.patient ? `${displayName(inv.patient)} · ${inv.patient.patientNumber}` : inv.sale?.customerName ?? "Vente pharmacie"} · émise le ${fmtDateTime(inv.issuedAt)}`}
+    <PageHeader title={`Facture ${inv.number}`} subtitle={`${inv.company ? `Relevé ${inv.company.name} — ${inv.period}` : inv.patient ? `${displayName(inv.patient)} · ${inv.patient.patientNumber}` : inv.sale?.customerName ?? "Vente pharmacie"} · émise le ${fmtDateTime(inv.issuedAt)}`}
       actions={<Badge tone={inv.status === "PAID" ? "green" : inv.status === "CANCELLED" ? "red" : "amber"}>{INVOICE_STATUS[inv.status]}</Badge>} />
     <div className="grid gap-5 xl:grid-cols-[2fr_1fr]">
       <div className="space-y-5">

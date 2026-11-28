@@ -22,6 +22,7 @@ export function navFor(actor: Actor, counts: Record<string, number> = {}): NavIt
     { href: "/pharmacie", label: "Pharmacie", icon: "Pill", section: "main", show: can(actor, "pharmacy", "view") || can(actor, "hospitalization", "update") },
     { href: "/caisse", label: "Caisse", icon: "Banknote", section: "main", show: can(actor, "cash", "view") || can(actor, "billing", "view") },
     { href: "/credits", label: "Crédits et dettes", icon: "HandCoins", section: "main", show: can(actor, "credit", "view") },
+    { href: "/entreprises", label: "Entreprises sous convention", short: "Entreprises", icon: "Building2", section: "main", show: can(actor, "billing", "view") || can(actor, "finance", "view") },
     { href: "/finance", label: "Finance", icon: "Landmark", section: "main", show: can(actor, "finance", "view") },
     { href: "/tarifs", label: "Tarifs", icon: "Tags", section: "main", show: can(actor, "billing", "view") },
     { href: "/rendez-vous", label: "Rendez-vous", icon: "CalendarDays", section: "main", show: can(actor, "appointments", "view") },

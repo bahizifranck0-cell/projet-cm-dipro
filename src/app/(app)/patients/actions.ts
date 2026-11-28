@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { actionActor } from "@/server/auth/current";
 import * as patients from "@/server/services/patients";
 import * as reception from "@/server/services/reception";
+import * as companies from "@/server/services/companies";
 import { runAction, str, type ActionState } from "@/server/actions/result";
 
 const fields = (fd: FormData) => ({
@@ -96,5 +97,12 @@ export async function prepayConsultationAction(visitId: string, _: ActionState, 
     const r = await prepayConsultation(await actionActor(), visitId, { specialtyId: str(fd, "specialtyId") ?? "" });
     revalidatePath("/reception"); revalidatePath("/medecin");
     return `Consultation payée — reçu ${r.payment.number}.`;
+  });
+}
+
+export async function voucherAction(visitId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await companies.registerVoucher(await actionActor(), visitId, { companyId: str(fd, "companyId"), voucherNumber: str(fd, "voucherNumber"), holderName: str(fd, "holderName"), validUntil: str(fd, "validUntil") });
+    revalidatePath("/reception"); return `Bon ${v.voucherNumber} enregistré : le patient ne paie rien pour ce passage.`;
   });
 }

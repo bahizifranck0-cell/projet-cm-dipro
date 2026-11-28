@@ -148,6 +148,12 @@ enum TariffCategory {
 enum InvoiceType {
   PATIENT
   DIRECT_SALE
+  COMPANY // relevé mensuel d'une entreprise sous convention (§8)
+}
+
+enum VoucherStatus {
+  ACTIVE
+  CANCELLED
 }
 
 enum InvoiceStatus {
@@ -609,6 +615,7 @@ model Patient {
   patientTimelineEntries PatientTimelineEntry[]
   allergies              PatientAllergy[]
   bloodUnits             BloodUnit[]
+  coverageVouchers       CoverageVoucher[]
 
   @@index([lastName, firstName])
   @@index([phone])
@@ -631,9 +638,10 @@ model Visit {
   // Bon de prise en charge d\'une entreprise sous convention (§8) : le patient ne paie pas la consultation
   coverageVoucherId      String?
 
-  patient              Patient     @relation(fields: [patientId], references: [id])
-  orientedToDepartment Department? @relation(fields: [orientedToDepartmentId], references: [id])
-  orientedToDoctor     Employee?   @relation("VisitDoctor", fields: [orientedToDoctorId], references: [id])
+  patient              Patient          @relation(fields: [patientId], references: [id])
+  orientedToDepartment Department?      @relation(fields: [orientedToDepartmentId], references: [id])
+  orientedToDoctor     Employee?        @relation("VisitDoctor", fields: [orientedToDoctorId], references: [id])
+  coverageVoucher      CoverageVoucher? @relation(fields: [coverageVoucherId], references: [id])
 
   consultations Consultation[]
   referrals     Referral[]
@@ -1267,6 +1275,59 @@ model SaleItem {
   origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 }
 
+// ─────────────────────── Conventions d'entreprise (§8) ───────────────────────
+
+// Entreprise partenaire : ses employés sont pris en charge sur présentation d'un bon.
+model Company {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  contactName String?
+  phone       String?
+  email       String?
+  address     String?
+  currency    Currency @default(USD) // devise du relevé mensuel
+  active      Boolean  @default(true)
+  notes       String?
+
+  vouchers CoverageVoucher[]
+  invoices Invoice[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+}
+
+// Bon de prise en charge présenté à la réception : le patient ne paie rien, les frais vont à l'entreprise.
+model CoverageVoucher {
+  id             String        @id @default(uuid())
+  companyId      String
+  voucherNumber  String
+  patientId      String
+  holderName     String? // employé titulaire (si le patient est un ayant droit)
+  validUntil     DateTime?     @db.Date
+  status         VoucherStatus @default(ACTIVE)
+  registeredById String
+  registeredAt   DateTime      @default(now())
+  cancelledAt    DateTime?
+  cancelReason   String?
+
+  company Company @relation(fields: [companyId], references: [id])
+  patient Patient @relation(fields: [patientId], references: [id])
+  visits  Visit[]
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
+  @@unique([companyId, voucherNumber])
+  @@index([patientId])
+}
+
 // ─────────────────────── Tarifs, facturation, caisse ───────────────────────
 
 model ExchangeRate {
@@ -1321,6 +1382,8 @@ model Charge {
   source             ChargeSource
   sourceId           String?
   tariffItemId       String?
+  companyId          String? // prestation prise en charge par une entreprise (§8)
+  voucherId          String?
   productId          String?
   departmentId       String?
   description        String
@@ -1362,6 +1425,8 @@ model Invoice {
   patientId     String?
   visitId       String?
   saleId        String?       @unique
+  companyId     String? // relevé d'entreprise (type COMPANY)
+  period        String? // AAAA-MM du relevé
   currency      Currency
   subtotal      Decimal       @db.Decimal(14, 2)
   discountTotal Decimal       @default(0) @db.Decimal(14, 2)
@@ -1380,6 +1445,7 @@ model Invoice {
   patient        Patient?        @relation(fields: [patientId], references: [id])
   visit          Visit?          @relation(fields: [visitId], references: [id])
   sale           Sale?           @relation(fields: [saleId], references: [id])
+  company        Company?        @relation(fields: [companyId], references: [id])
   charges        Charge[]
   payments       Payment[]
   discounts      Discount[]
