@@ -47,7 +47,7 @@ test("Phase 6 — spécialités, consultation, ordonnance, rendez-vous", async (
     await admin.goto(`${BASE}/parametres/specialites`);
     await admin.getByLabel("Nom de la spécialité *").fill(SPEC);
     await admin.getByRole("button", { name: "Créer la spécialité" }).click();
-    await admin.waitForURL(/\/parametres\/specialites\/c/);
+    await admin.waitForURL(/\/parametres\/specialites\/[0-9a-f-]{36}/);
     const builder = admin.locator("form").filter({ has: admin.getByRole("button", { name: "Enregistrer une nouvelle version" }) });
     await builder.getByLabel("Libellé").fill("Dent concernée");
     await builder.getByLabel("Obligatoire").check();
@@ -86,7 +86,7 @@ test("Phase 6 — spécialités, consultation, ordonnance, rendez-vous", async (
     await dent.getByRole("heading", { name: `Dr Esther ${P.dent.last}` }).waitFor();
     await dent.getByText(SPEC).first().waitFor();
     await dent.getByRole("button", { name: `Recevoir BAHATI${run.toUpperCase()} Jean` }).click();
-    await dent.waitForURL(/\/consultations\/c/);
+    await dent.waitForURL(/\/consultations\/[0-9a-f-]{36}/);
     consultUrl = dent.url();
     await dent.getByLabel("Dent concernée *").waitFor();
     await dent.getByLabel("Soin réalisé").waitFor();

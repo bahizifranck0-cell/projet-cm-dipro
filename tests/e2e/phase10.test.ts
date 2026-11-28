@@ -44,7 +44,7 @@ test("Scénarios A et E — facture, paiement partiel, crédit du DG, dette remb
     await c.goto(`${BASE}/caisse?vue=factures`);
     const row = c.getByRole("listitem").filter({ hasText: LAST });
     await row.getByRole("button", { name: "Établir la facture" }).click();
-    await c.waitForURL(/caisse\/factures\/c.*creee=1/); invoiceUrl = c.url().split("?")[0];
+    await c.waitForURL(/caisse\/factures\/[0-9a-f-]{36}.*creee=1/); invoiceUrl = c.url().split("?")[0];
     await c.getByText("Elle n'est pas encore payée").waitFor();
     await c.getByText("Reste à payer", { exact: true }).waitFor();
     await c.getByLabel("Montant reçu *").fill("2");

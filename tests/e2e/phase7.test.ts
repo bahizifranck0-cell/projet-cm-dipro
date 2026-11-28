@@ -70,7 +70,7 @@ test("Phase 7 — hospitalisation", async (t) => {
     const dlg = doc.getByRole("dialog", { name: "Admission" });
     await dlg.getByLabel("Motif").fill("Paludisme grave, surveillance");
     await dlg.getByRole("button", { name: "Admettre" }).click();
-    await doc.waitForURL(/\/hospitalisation\/c.*admis=1/);
+    await doc.waitForURL(/\/hospitalisation\/[0-9a-f-]{36}.*admis=1/);
   });
 
   await t.test("responsable : notifié, attribue un lit puis transfère, note de suivi", async () => {

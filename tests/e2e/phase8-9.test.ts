@@ -94,7 +94,7 @@ test("Scénario D — pharmacie : vente directe et consommation patient", async 
     await p.getByLabel("Seuil d'alerte *").fill("3");
     await p.getByLabel("Photo").setInputFiles(png);
     await p.getByRole("button", { name: "Créer le produit" }).click();
-    await p.waitForURL(/produits\/c.*cree=1/);
+    await p.waitForURL(/produits\/[0-9a-f-]{36}.*cree=1/);
     await p.getByRole("button", { name: "Entrée en stock" }).click();
     await p.getByRole("dialog").getByLabel("Quantité reçue *").fill("10");
     await p.getByRole("dialog").getByRole("button", { name: "Enregistrer" }).click();

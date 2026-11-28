@@ -46,7 +46,7 @@ for (const vp of VIEWPORTS) {
     await loginAs(page, ADMIN.u, ADMIN.p);
     await page.waitForURL(`${BASE}/`);
     const roleHref = await (await page.goto(`${BASE}/parametres/roles`), page.locator("a[href^='/parametres/roles/']").first().getAttribute("href"));
-    const userHref = await (await page.goto(`${BASE}/utilisateurs`), page.locator("a[href^='/utilisateurs/c']").first().getAttribute("href"));
+    const userHref = await (await page.goto(`${BASE}/utilisateurs`), page.locator("a[href^='/utilisateurs/']:not([href='/utilisateurs/nouveau'])").first().getAttribute("href"));
 
     for (const p of [...PAGES, roleHref!, userHref!]) {
       await t.test(`${p} : aucun défaut d'accessibilité, aucun débordement`, async () => {

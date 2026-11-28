@@ -60,7 +60,7 @@ test("Phase 5 — secrétariat et réception", async (t) => {
     await secr.getByLabel("Téléphone").fill("0991 234 567");
     await secr.getByLabel("Adresse").fill("Goma, Himbi");
     await secr.getByRole("button", { name: "Créer le dossier" }).click();
-    await secr.waitForURL(/\/patients\/c[a-z0-9]+\?cree=1/);
+    await secr.waitForURL(/\/patients\/[0-9a-f-]{36}\?cree=1/);
     patientUrl = secr.url().split("?")[0];
     await secr.getByRole("heading", { name: new RegExp(`${LAST} KASEREKA Élodie`) }).waitFor();
     await secr.getByText(/^P-\d{4}-\d{5}$/).first().waitFor();
