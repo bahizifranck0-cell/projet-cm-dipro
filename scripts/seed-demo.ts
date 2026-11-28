@@ -17,7 +17,16 @@ import * as billing from "../src/server/services/billing";
 import * as hosp from "../src/server/services/hospitalization";
 import * as appts from "../src/server/services/appointments";
 
+// Pendant la création des données de démo, les consultations sont ouvertes sans paiement d'avance ; la règle est rétablie ensuite.
+const PREPAY = "consultations.prepaymentRequired";
 async function main() {
+  const had = await db.setting.findUnique({ where: { key: PREPAY } });
+  await db.setting.upsert({ where: { key: PREPAY }, create: { key: PREPAY, value: false }, update: { value: false } });
+  try { await mainInner(); } finally {
+    if (had) await db.setting.update({ where: { key: PREPAY }, data: { value: had.value as never } }); else await db.setting.delete({ where: { key: PREPAY } });
+  }
+}
+async function mainInner() {
   const dbName = new URL(process.env.DATABASE_URL!).pathname.slice(1);
   if ((!dbName.includes("demo") && process.env.CMDPRO_DEMO_INSTANCE !== "1") || process.env.CMDPRO_DEMO !== "1") throw new Error(`Refus : base « ${dbName} ». La démo exige une base dont le nom contient « demo » et CMDPRO_DEMO=1.`);
   if (await db.user.count({ where: { username: "demo.admin" } })) { console.log("Démo déjà initialisée."); await enrichDemo(); return; }

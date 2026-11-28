@@ -2,7 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, FileText } from "lucide-react";
 import { requirePage } from "@/server/auth/current";
-import { getConsultation } from "@/server/services/consultations";
+import { getConsultation, myAssignments, vitalsOf, vitalsSummary } from "@/server/services/consultations";
+import { AddendumForm, VitalsForm } from "@/components/medical/vitals-forms";
+import { ALLERGY_SEVERITY, BLOOD_GROUP } from "@/server/services/patients";
 import { displayName, ageFrom } from "@/server/services/patients";
 import { orientationOptions } from "@/server/services/lookups";
 import { listSpecialties } from "@/server/services/specialties";
@@ -12,6 +14,7 @@ import { ConsultationEditor, PrescriptionForm, ReferForm, RemovePrescription, ty
 import { NewAppointment } from "@/components/medical/appointment-dialogs";
 import { buttonClass } from "@/components/ui/button-class";
 import { fmtDateTime } from "@/lib/labels";
+import { patientPortalEnabled } from "@/lib/features";
 import { can } from "@/server/auth/actor";
 import { availableBeds } from "@/server/services/beds";
 import { AdmitButton } from "@/components/medical/hospital-forms";
@@ -37,6 +40,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   ]);
   const admitted = await db.admission.findFirst({ where: { patientId: c.patientId, status: "ACTIVE" } });
   const beds = editable && can(actor, "hospitalization", "create") && !admitted ? await availableBeds() : null;
+  // Constantes, compléments signés, allergies actives (sécurité de la prescription)
+  const [vitals, addenda, allergies, assignments] = await Promise.all([
+    vitalsOf(actor, { consultationId: c.id }),
+    db.consultationAddendum.findMany({ where: { consultationId: c.id }, orderBy: { signedAt: "asc" } }),
+    db.patientAllergy.findMany({ where: { patientId: c.patientId, removedAt: null } }),
+    myAssignments(actor),
+  ]);
+  const addendumAuthors = Object.fromEntries((await db.employee.findMany({ where: { id: { in: addenda.map((a) => a.authorId) } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, `Dr ${e.lastName.toUpperCase()} ${e.firstName}`]));
+  const canAddendum = c.status === "SIGNED" && can(actor, "consultations", "update") && (c.doctorId === actor.employeeId || assignments.some((a) => a.specialtyId === c.specialtyId));
 
   return (
     <div className="space-y-5">
@@ -52,21 +64,28 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         {editable && opts && <NewAppointment patientId={c.patientId} patientName={displayName(c.patient)} doctors={opts.doctors} specialties={specs} defaultDoctorId={c.doctorId} consultationId={c.id} />}
         </div>
       </Card>
+      {allergies.length > 0 && <Alert tone="warning" title="Allergies connues">{allergies.map((a) => `${a.substance} (${ALLERGY_SEVERITY[a.severity]})`).join(" · ")}</Alert>}
+      <Card>
+        <h2 className="mb-3 text-lg font-semibold">Constantes{c.patient.bloodGroup ? <span className="ml-2 text-sm font-normal text-muted">Groupe sanguin {BLOOD_GROUP[c.patient.bloodGroup]}</span> : null}</h2>
+        {vitals.length === 0 ? <p className="mb-3 text-sm text-muted">Aucune constante saisie.</p> : (
+          <ul className="mb-4 space-y-1 text-sm">{vitals.map((v) => <li key={v.id}><span className="text-muted">{fmtDateTime(v.recordedAt)} — </span>{vitalsSummary(v)}{v.notes && <span className="text-muted"> · {v.notes}</span>}</li>)}</ul>)}
+        {c.doctorId === actor.employeeId && can(actor, "consultations", "update") && <VitalsForm target={{ consultationId: c.id }} />}
+      </Card>
       {c.formTemplate && !c.formTemplate.validated && <Alert tone="warning">Le formulaire de cette spécialité n'a pas encore été validé par les professionnels de santé.</Alert>}
 
       <Card>
         {editable ? (
           <ConsultationEditor id={c.id} fields={fields} formData={formData} specialtyName={c.specialty.name}
             values={{ observations: c.observations ?? "", diagnosis: c.diagnosis ?? "", treatment: c.treatment ?? "", patientVisible: c.patientVisible }} />
-        ) : (
+        ) : (<>
           <dl className="space-y-4">
             {fields.length > 0 && <div className="grid gap-3 sm:grid-cols-2">{fields.map((f) => (
               <div key={f.key}><dt className="text-sm text-muted">{f.label}{f.unit ? ` (${f.unit})` : ""}</dt><dd className="font-medium">{formData[f.key] === true ? "Oui" : formData[f.key] === false ? "Non" : String(formData[f.key] ?? "—")}</dd></div>))}</div>}
             {[["Observations", c.observations], ["Diagnostic", c.diagnosis], ["Traitement", c.treatment]].map(([k, v]) => (
               <div key={k}><dt className="text-sm text-muted">{k}</dt><dd className="whitespace-pre-wrap">{v || "—"}</dd></div>))}
-            <p className="text-xs text-muted">{c.patientVisible ? "Diagnostic et traitement visibles dans le portail du patient." : "Non communiqué au portail du patient."}</p>
           </dl>
-        )}
+          {patientPortalEnabled() && <p className="mt-3 text-xs text-muted">{c.patientVisible ? "Diagnostic et traitement visibles dans le portail du patient." : "Non communiqué au portail du patient."}</p>}
+        </>)}
       </Card>
 
       <Card>
@@ -100,6 +119,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <h2 className="mb-3 text-lg font-semibold">Orientation vers un confrère</h2>
           {c.referrals.map((r) => <p key={r.id} className="mb-2 text-sm">→ {[r.toDepartment?.name, r.toSpecialty?.name, r.toDoctor && `Dr ${r.toDoctor.lastName.toUpperCase()} ${r.toDoctor.firstName}`].filter(Boolean).join(" — ")}{r.reason ? ` : ${r.reason}` : ""}</p>)}
           {editable && opts && <ReferForm id={c.id} departments={opts.departments} specialties={specs} doctors={opts.doctors} />}
+        </Card>
+      )}
+      {c.status === "SIGNED" && (addenda.length > 0 || canAddendum) && (
+        <Card>
+          <h2 className="mb-3 text-lg font-semibold">Compléments signés</h2>
+          {addenda.length === 0 ? <p className="mb-3 text-sm text-muted">Aucun complément. La consultation signée ne se modifie plus : ajoutez un complément daté et signé.</p> : (
+            <ul className="mb-4 space-y-3">{addenda.map((a) => <li key={a.id} className="rounded-xl border border-white/15 bg-white/5 p-3 text-sm"><p className="whitespace-pre-wrap">{a.content}</p><p className="mt-1 text-xs text-muted">{addendumAuthors[a.authorId] ?? "—"} · signé le {fmtDateTime(a.signedAt)}</p></li>)}</ul>)}
+          {canAddendum && <AddendumForm consultationId={c.id} />}
         </Card>
       )}
     </div>

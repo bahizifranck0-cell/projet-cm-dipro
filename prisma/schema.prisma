@@ -606,6 +606,8 @@ model Visit {
   orientedToDepartmentId String?
   orientedToDoctorId     String?
   closedAt               DateTime?
+  // Bon de prise en charge d\'une entreprise sous convention (§8) : le patient ne paie pas la consultation
+  coverageVoucherId      String?
 
   patient              Patient     @relation(fields: [patientId], references: [id])
   orientedToDepartment Department? @relation(fields: [orientedToDepartmentId], references: [id])
@@ -1910,4 +1912,53 @@ model SyncConflict {
   resolution    String?
 
   @@index([resolvedAt])
+}
+
+// ─────────────────────────── Consultations (§7) ───────────────────────────
+
+// Constantes : prises par le médecin (consultation) ou en hospitalisation. Jamais modifiées (trigger SQL).
+model VitalSigns {
+  id              String   @id @default(uuid())
+  patientId       String
+  visitId         String?
+  consultationId  String?
+  admissionId     String?
+  temperature     Decimal? @db.Decimal(4, 1) // °C
+  systolic        Int? // mmHg
+  diastolic       Int?
+  pulse           Int? // battements / min
+  respiratoryRate Int? // cycles / min
+  spo2            Int? // %
+  weightKg        Decimal? @db.Decimal(5, 1)
+  heightCm        Decimal? @db.Decimal(5, 1)
+  glycemia        Decimal? @db.Decimal(5, 2) // g/L
+  notes           String?
+  recordedById    String
+  recordedAt      DateTime @default(now())
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online")
+
+  @@index([patientId, recordedAt])
+  @@index([consultationId])
+}
+
+// Complément daté et signé d'une consultation clôturée (§7 : une consultation signée ne se modifie plus).
+model ConsultationAddendum {
+  id             String   @id @default(uuid())
+  consultationId String
+  content        String
+  authorId       String // employé (médecin)
+  signedAt       DateTime @default(now())
+
+  // Traçabilité et synchronisation (cahier des charges §4, §12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+  createdById String?
+  origin      String   @default("online")
+
+  @@index([consultationId])
 }

@@ -7,6 +7,8 @@ export CMDPRO_PATIENT_PORTAL=1 # le portail reste testé, même désactivé en p
 export E2E_ADMIN_USER=superadmin E2E_ADMIN_PASS=AdminTest2026 COOKIE_SECURE=false
 ./scripts/test-db-reset.sh
 CMDPRO_ADMIN_USERNAME=$E2E_ADMIN_USER CMDPRO_ADMIN_PASSWORD=$E2E_ADMIN_PASS npx tsx scripts/create-super-admin.ts
+# Les anciens scénarios ouvrent des consultations sans paiement d'avance (le test « consultations » réactive la règle)
+psql "$DATABASE_URL" -q -c "INSERT INTO \"Setting\" (key, value, \"updatedAt\") VALUES ('consultations.prepaymentRequired', 'false', now()) ON CONFLICT (key) DO UPDATE SET value = 'false'"
 # Instance de démonstration (base séparée) pour le test du mode démo
 export DEMO_DATABASE_URL="${E2E_DEMO_DATABASE_URL:-postgresql://cmdpro:cmdpro_dev@localhost:5432/cmdpro_demo_e2e}"
 DEMO_NAME="${DEMO_DATABASE_URL##*/}"

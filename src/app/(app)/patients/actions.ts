@@ -88,3 +88,13 @@ export async function archivePatientAction(patientId: string, _: ActionState, fd
 export async function restorePatientAction(patientId: string, _: ActionState): Promise<ActionState> {
   return runAction(async () => { await patients.restorePatient(await actionActor(), patientId); refreshPatient(patientId); return "Dossier réactivé."; });
 }
+
+// ── Consultation payée d'avance à la réception (§7, §8) ──
+export async function prepayConsultationAction(visitId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const { prepayConsultation } = await import("@/server/services/billing");
+    const r = await prepayConsultation(await actionActor(), visitId, { specialtyId: str(fd, "specialtyId") ?? "" });
+    revalidatePath("/reception"); revalidatePath("/medecin");
+    return `Consultation payée — reçu ${r.payment.number}.`;
+  });
+}

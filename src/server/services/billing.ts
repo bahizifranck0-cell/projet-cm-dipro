@@ -10,6 +10,7 @@ import { displayName } from "./patients";
 import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
 import { openSessionOf, recordInvoiceCash } from "./cash";
+import { chargeFromTariff } from "./charges";
 import { addTimelineEntry } from "./timeline";
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
@@ -318,4 +319,35 @@ export async function receiptPdf(actor: Actor, paymentId: string) {
     signature(doc, "Caissier", cashier?.employee ? `${cashier.employee.firstName} ${cashier.employee.lastName.toUpperCase()}` : cashier?.username);
   });
   return storeDocument({ type: "RECEIPT", title: `Reçu ${p.number}`, pdf, number, createdById: actor.userId, patientId: p.invoice.patientId, entityType: "Payment", entityId: p.id, visibleToPatient: !!p.invoice.patientId });
+}
+
+// ── Consultation payée d'avance à la réception (§7, §8) ──
+/**
+ * Encaisse la consultation d'avance : prestation au tarif de la spécialité, facture propre à cette consultation,
+ * paiement intégral. Le médecin ne peut ouvrir la consultation qu'après ce paiement (ou un bon de convention).
+ */
+export async function prepayConsultation(actor: Actor, visitId: string, raw: { specialtyId: string; currency?: Currency; note?: string }) {
+  assertCan(actor, "cash", "create");
+  const visit = await db.visit.findUnique({ where: { id: visitId } });
+  if (!visit || !["WAITING", "ORIENTED"].includes(visit.status)) throw new ValidationError("Ce passage n'attend pas de consultation.");
+  const pending = await db.charge.findFirst({ where: { visitId, source: "CONSULTATION", sourceId: visitId, status: "ACTIVE" }, include: { invoice: true } });
+  if (pending?.invoice?.status === "PAID") throw new ValidationError("La consultation de ce passage est déjà payée.");
+  const inv = pending?.invoice ?? await db.$transaction(async (tx) => {
+    const charge = await chargeFromTariff(tx, { patientId: visit.patientId, visitId, source: "CONSULTATION", sourceId: visitId, category: "CONSULTATION", specialtyId: raw.specialtyId, createdById: actor.userId });
+    if (!charge) throw new ValidationError("Aucun tarif de consultation n'est configuré pour cette spécialité (Tarifs).");
+    const y = new Date().getUTCFullYear();
+    const invoice = await tx.invoice.create({ data: { number: `FAC-${y}-${String(await nextNumber(`FAC-${y}`, tx)).padStart(5, "0")}`, type: "PATIENT", patientId: visit.patientId, currency: charge.currency, subtotal: charge.total, total: charge.total, status: "ISSUED", issuedAt: new Date(), issuedById: actor.userId } });
+    await tx.charge.update({ where: { id: charge.id }, data: { invoiceId: invoice.id, amountInInvoiceCcy: charge.total } });
+    await addTimelineEntry(tx, { patientId: visit.patientId, type: "INVOICE", summary: `Facture ${invoice.number} : consultation payée d'avance, ${fmtMoney(charge.total, charge.currency)}`, refType: "Invoice", refId: invoice.id, actor, visitId, department: "Réception" });
+    await audit(actor, { action: "INVOICE", module: "billing", entityType: "Invoice", entityId: invoice.id, details: { number: invoice.number, prepaidConsultation: true } }, tx);
+    return invoice;
+  });
+  const pay = await recordPayment(actor, inv.id, { amount: inv.total.sub(inv.amountPaid).toString(), currency: inv.currency, note: raw.note ?? "Consultation payée d'avance" });
+  return { invoice: inv, payment: pay };
+}
+
+/** La consultation de ce passage est-elle réglée d'avance ? */
+export async function consultationPrepaid(visitId: string, tx: Tx = db) {
+  const c = await tx.charge.findFirst({ where: { visitId, source: "CONSULTATION", sourceId: visitId, status: "ACTIVE", invoice: { status: "PAID" } } });
+  return c;
 }

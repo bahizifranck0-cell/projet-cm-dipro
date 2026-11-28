@@ -17,7 +17,7 @@ Référence : `docs/CAHIER-DES-CHARGES-CMD-PRO.md` (fait foi en cas de contradic
 
 1. **Fondations** ✅ — traçabilité (`createdAt`, `updatedAt`, `createdById`, `origin`) sur toutes les tables, UUID, file d'envoi `SyncOutbox` alimentée par trigger SQL dans la même transaction, `SyncState`, `SyncConflict`, cahier du patient (`PatientTimelineEntry`, inaltérable, lecture filtrée par rôle), portail désactivé.
 2. **Patients + cahier** ✅ — groupe sanguin, allergies (jamais supprimées), archivage (jamais de suppression), résumé (âge, groupe, allergies, dernière visite, solde) ; accueil, rendez-vous, consultations, laboratoire, hospitalisation, maternité, pharmacie, facturation et crédits écrivent le cahier dans la même transaction ; rattrapage unique des données antérieures ; le Directeur général lit tous les modules.
-3. Rendez-vous, visites, consultations : constantes, complément après clôture, consultation payée d'avance (ou bon de convention).
+3. **Consultations** ✅ — consultation payée d'avance à la petite caisse réception (bouton « Encaisser la consultation », réglage `consultations.prepaymentRequired`, exceptions : urgence, hospitalisation, bon de prise en charge), pas de double facturation à la signature ; constantes (consultation et séjour, valeurs contrôlées, inaltérables, au cahier) ; complément daté et signé après clôture (inaltérable, au cahier comme correction).
 4. Facturation + petites caisses (réception, pharmacie) + versements à la grande caisse + blocage de sortie + autorisation du directeur.
 5. Ordonnances → pharmacie : stock par lot, péremption, délivrance par lots qui périment en premier, encaissement à la petite caisse pharmacie.
 6. Laboratoire (résultat Normal / Anormal / Critique, alerte) + banque de sang.

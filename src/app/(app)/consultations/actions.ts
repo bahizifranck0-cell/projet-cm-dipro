@@ -68,3 +68,20 @@ export async function cancelAppointmentAction(id: string, _: ActionState, fd: Fo
 export async function missedAction(id: string, _: ActionState): Promise<ActionState> {
   return runAction(async () => { await appts.markMissed(await actionActor(), id); revalidatePath("/rendez-vous"); return "Rendez-vous marqué comme manqué."; });
 }
+
+// ── Constantes et complément (§7) ──
+const vitalsFields = (fd: FormData) => ({
+  temperature: str(fd, "temperature"), systolic: str(fd, "systolic"), diastolic: str(fd, "diastolic"), pulse: str(fd, "pulse"),
+  respiratoryRate: str(fd, "respiratoryRate"), spo2: str(fd, "spo2"), weightKg: str(fd, "weightKg"), heightCm: str(fd, "heightCm"), glycemia: str(fd, "glycemia"), notes: str(fd, "notes"),
+});
+export async function vitalsAction(target: { consultationId?: string; admissionId?: string }, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    await cons.recordVitals(await actionActor(), target, vitalsFields(fd) as never);
+    if (target.consultationId) revalidatePath(`/consultations/${target.consultationId}`);
+    if (target.admissionId) revalidatePath(`/hospitalisation/${target.admissionId}`);
+    return "Constantes enregistrées.";
+  });
+}
+export async function addendumAction(consultationId: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => { await cons.addAddendum(await actionActor(), consultationId, str(fd, "content") ?? ""); revalidatePath(`/consultations/${consultationId}`); return "Complément signé et ajouté."; });
+}

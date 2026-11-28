@@ -9,6 +9,8 @@ export const SETTING_DEFS = {
   "patients.numberPrefix": { schema: z.string().trim().regex(/^[A-Z0-9-]{1,10}$/, "Préfixe : 1 à 10 caractères (majuscules, chiffres, tiret)."), default: "P", label: "Préfixe du numéro de dossier patient" },
   "patients.numberPadding": { schema: z.coerce.number().int().min(3, "Minimum 3 chiffres.").max(8, "Maximum 8 chiffres."), default: 5, label: "Nombre de chiffres du numéro de dossier" },
   "patients.numberWithYear": { schema: z.coerce.boolean(), default: true, label: "Inclure l'année dans le numéro" },
+  // §7 : « Sans paiement ou bon, le médecin ne peut pas ouvrir la consultation. »
+  "consultations.prepaymentRequired": { schema: z.preprocess((v) => v === true || v === "true" || v === "on" || v === "1", z.boolean()), default: true, label: "Consultation payée d'avance (ou bon de convention) avant que le médecin l'ouvre" },
 } as const;
 export type SettingKey = keyof typeof SETTING_DEFS;
 type Val<K extends SettingKey> = z.infer<(typeof SETTING_DEFS)[K]["schema"]>;

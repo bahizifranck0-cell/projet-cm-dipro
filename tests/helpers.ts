@@ -9,6 +9,8 @@ export const PASSWORD = "MotDePasse2026";
 export async function freshSeed() {
   if (!/_test$/.test(new URL(process.env.DATABASE_URL!).pathname)) throw new Error("Base de test requise");
   await seed(() => {});
+  // Les anciens scénarios ouvrent des consultations sans paiement d'avance ; les tests de l'étape 3 réactivent la règle.
+  await db.setting.upsert({ where: { key: "consultations.prepaymentRequired" }, create: { key: "consultations.prepaymentRequired", value: false }, update: { value: false } });
 }
 
 let n = 0;

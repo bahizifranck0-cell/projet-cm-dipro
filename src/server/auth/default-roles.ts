@@ -31,7 +31,7 @@ export const DEFAULT_ROLES: { code: string; name: string; description: string; g
   {
     code: "RECEPTIONNISTE", name: "Réceptionniste",
     description: "Accueil et orientation des patients.",
-    grants: { dashboard: ["view"], reception: ["view", "create", "update"], patients: ["view"], appointments: ["view"] },
+    grants: { dashboard: ["view"], reception: ["view", "create", "update"], patients: ["view"], appointments: ["view"], cash: ["view", "create"], billing: ["view"] }, // §6, §8 : petite caisse réception
   },
   {
     code: "SECRETAIRE", name: "Secrétaire",

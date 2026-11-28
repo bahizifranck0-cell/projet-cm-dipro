@@ -12,6 +12,8 @@ import { displayName, ageFrom } from "@/server/services/patients";
 import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui/card";
 import { Tabs } from "@/components/ui/tabs";
 import { AssignBed, DischargeForm, MaternityForm, NewbornForm, NoteForm } from "@/components/medical/hospital-forms";
+import { VitalsForm } from "@/components/medical/vitals-forms";
+import { vitalsOf, vitalsSummary } from "@/server/services/consultations";
 import type { FieldDef } from "@/components/medical/consultation-editor";
 import { fmtDateTime } from "@/lib/labels";
 
@@ -34,8 +36,14 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const age = ageFrom(a.patient.birthDate);
   const blocked = fin.ok ? null : fin.uninvoicedCharges ? "Des prestations ne sont pas encore facturées : la caisse doit établir la facture." : `Reste à payer : ${fin.balance}. La sortie sera refusée sans paiement ou crédit approuvé par le Directeur général.`;
 
+  const vitals = await vitalsOf(actor, { admissionId: a.id });
   const notes = (
     <div className="space-y-4">
+      <div className="rounded-xl border border-white/15 bg-white/5 p-3">
+        <h3 className="mb-2 font-semibold">Constantes</h3>
+        {vitals.length === 0 ? <p className="mb-3 text-sm text-muted">Aucune constante saisie.</p> : <ul className="mb-3 space-y-1 text-sm">{vitals.map((v) => <li key={v.id}><span className="text-muted">{fmtDateTime(v.recordedAt)} — </span>{vitalsSummary(v)}</li>)}</ul>}
+        {edit && <VitalsForm target={{ admissionId: a.id }} />}
+      </div>
       {edit && <NoteForm id={a.id} />}
       {a.notes.length === 0 ? <EmptyState title="Aucune note de suivi." /> : (
         <ol className="space-y-2">{a.notes.map((n) => <li key={n.id} className="rounded-xl border border-white/15 bg-white/5 p-3 text-sm">

@@ -112,8 +112,8 @@ test("Phase 6 — spécialités, consultation, ordonnance, rendez-vous", async (
     assert.equal(await dent.getByLabel("Dent concernée *").inputValue(), "36");
     await dent.getByLabel("Médicament 1").fill("Paracétamol 500 mg");
     await dent.getByLabel("Posologie").fill("1 comprimé");
-    await dent.getByLabel("Fréquence").fill("3 fois par jour");
-    await dent.getByLabel("Durée").fill("5 jours");
+    await dent.getByLabel("Fréquence", { exact: true }).fill("3 fois par jour");
+    await dent.getByLabel("Durée", { exact: true }).fill("5 jours");
     await dent.getByRole("button", { name: "Ajouter l'ordonnance" }).click();
     await dent.getByRole("status").filter({ hasText: "Ordonnance ajoutée." }).waitFor();
     await dent.getByText("Paracétamol 500 mg").first().waitFor();

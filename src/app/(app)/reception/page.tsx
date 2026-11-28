@@ -8,6 +8,10 @@ import { ageFrom, displayName } from "@/server/services/patients";
 import { Badge, EmptyState, PageHeader, StatCard } from "@/components/ui/card";
 import { buttonClass } from "@/components/ui/button-class";
 import { CancelVisitButton, OrientButton } from "@/components/patients/visit-dialogs";
+import { PrepayButton } from "@/components/patients/prepay";
+import { consultationTariffs } from "@/server/services/lookups";
+import { db } from "@/server/db";
+import { getSetting } from "@/server/services/settings";
 
 export const metadata = { title: "Réception" };
 const time = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lubumbashi" });
@@ -21,6 +25,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const canOrient = can(actor, "reception", "update");
   const opts = canOrient ? await orientationOptions() : null;
   const today = Date.now() - 20 * 3600e3;
+  // §7 : consultation payée d'avance — état du paiement de chaque passage en attente
+  const canCash = can(actor, "cash", "create");
+  const required = await getSetting("consultations.prepaymentRequired");
+  const prepaid = new Set((await db.charge.findMany({ where: { visitId: { in: queue.map((v) => v.id) }, source: "CONSULTATION", status: "ACTIVE", invoice: { status: "PAID" } }, select: { visitId: true } })).map((c) => c.visitId));
+  const tariffs = canCash ? await consultationTariffs() : [];
 
   return (
     <>
@@ -59,6 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                     <Link href={`/patients/${v.patient.id}`} className="font-semibold hover:underline">{name}</Link>
                     {v.priority && <Badge tone="red">Urgent</Badge>}
                     <Badge tone={tone(v.status)}>{VISIT_STATUS_LABEL[v.status]}</Badge>
+                    {openable && required && (prepaid.has(v.id) ? <Badge tone="green">Consultation payée</Badge> : !v.priority && <Badge tone="amber">Consultation à payer</Badge>)}
                   </div>
                   <p className="mt-1 text-sm text-muted">
                     {v.patient.patientNumber}{age !== null && ` · ${age} an${age > 1 ? "s" : ""}`} · arrivé {v.arrivedAt.getTime() < today ? `le ${dayTime.format(v.arrivedAt)}` : `à ${time.format(v.arrivedAt)}`}
@@ -69,11 +79,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                   )}
                   {v.cancelReason && <p className="mt-1 text-sm text-[#ffd0d5]">Annulé : {v.cancelReason}</p>}
                 </div>
-                {canOrient && openable && opts && (
+                {(canOrient || canCash) && openable && (
                   <div className="flex flex-wrap gap-2">
+                    {canCash && required && !prepaid.has(v.id) && !v.priority && <PrepayButton visitId={v.id} patientName={name} tariffs={tariffs} doctorId={v.orientedToDoctorId} />}
+                    {canOrient && opts && <>
                     <OrientButton visitId={v.id} patientName={name} departments={opts.departments} doctors={opts.doctors}
                       initial={{ departmentId: v.orientedToDepartmentId, doctorId: v.orientedToDoctorId }} />
                     <CancelVisitButton visitId={v.id} patientName={name} />
+                    </>}
                   </div>
                 )}
               </li>

@@ -54,7 +54,7 @@ async function takeLock(log: (m: string) => void) {
 }
 
 export async function enrichDemo(log: (m: string) => void = console.log) {
-  if (await db.setting.findUnique({ where: { key: `${PREFIX}:droits-directeur` } })) { log("Données de démonstration complètes : déjà en place."); return; }
+  if (await db.setting.findUnique({ where: { key: `${PREFIX}:droits-reception` } })) { log("Données de démonstration complètes : déjà en place."); return; }
   if (!(await takeLock(log))) return;
   try { await run(log); } finally { await db.setting.deleteMany({ where: { key: LOCK } }); }
 }
@@ -233,6 +233,14 @@ async function run(log: (m: string) => void) {
     const role = await db.role.findUnique({ where: { code: "DIRECTEUR_GENERAL" } });
     if (!role) return;
     const perms = await db.permission.findMany({ where: { action: "view", module: { in: ["patients", "reception", "appointments", "consultations", "laboratory", "pharmacy", "hospitalization"] } } });
+    await db.rolePermission.createMany({ data: perms.map((p) => ({ roleId: role.id, permissionId: p.id })), skipDuplicates: true });
+  });
+
+  // §6, §8 : la réception tient la petite caisse réception (encaissement de la consultation d'avance)
+  await step("droits-reception", async () => false, async () => {
+    const role = await db.role.findUnique({ where: { code: "RECEPTIONNISTE" } });
+    if (!role) return;
+    const perms = await db.permission.findMany({ where: { OR: [{ module: "cash", action: { in: ["view", "create"] } }, { module: "billing", action: "view" }] } });
     await db.rolePermission.createMany({ data: perms.map((p) => ({ roleId: role.id, permissionId: p.id })), skipDuplicates: true });
   });
 

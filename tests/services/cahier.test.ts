@@ -61,9 +61,10 @@ test("groupe sanguin et allergies : tracés, jamais supprimés, visibles dans le
   const ara = await db.patientAllergy.findFirstOrThrow({ where: { patientId, substance: "Arachide" } });
   await assert.rejects(patients.removeAllergy(doc.actor, ara.id, " "), /motif/);
   await patients.removeAllergy(doc.actor, ara.id, "Test négatif");
-  const s = await patients.patientSummary(recep.actor, patientId);
+  const s = await patients.patientSummary(secr.actor, patientId);
   assert.equal(s.bloodGroup, "A+"); assert.deepEqual(s.allergies.map((a) => a.substance), ["Pénicilline"]);
-  assert.equal(s.balance, null, "la réception ne voit pas le solde");
+  assert.equal(s.balance, null, "le secrétariat ne voit pas le solde");
+  assert.notEqual((await patients.patientSummary(recep.actor, patientId)).balance, null, "la réception (petite caisse) voit le solde");
   assert.equal(await db.patientAllergy.count({ where: { patientId } }), 2, "l'allergie écartée reste en base");
 });
 
