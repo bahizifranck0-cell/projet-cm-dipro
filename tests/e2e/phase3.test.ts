@@ -82,8 +82,11 @@ test("Phase 3 — parcours complet", async (t) => {
   await t.test("connexion du Super Administrateur", async () => {
     await loginAs(admin, ADMIN.u, ADMIN.p);
     await admin.getByRole("heading", { name: /Bonjour|Bonsoir/ }).waitFor();
+    // les modules d'administration sont regroupés dans « Paramètres »
+    await admin.locator("#cmdpro-sidebar").getByRole("link", { name: "Paramètres", exact: true }).click();
+    await admin.waitForURL(/\/parametres$/);
     for (const l of ["Utilisateurs", "Rôles et permissions", "Départements", "Journal d'audit"])
-      await admin.getByRole("link", { name: l }).first().waitFor();
+      await admin.getByRole("main").getByRole("link", { name: new RegExp(l) }).first().waitFor();
   });
 
   await t.test("création d'un département", async () => {
