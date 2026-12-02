@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Baby, Banknote, BarChart3, Bell, Files, BedDouble, FlaskConical, HandCoins, Landmark, Pill, Tags, Building2, CalendarDays, HeartPulse, Stethoscope, ConciergeBell, Contact, Settings, ChevronsLeft, ChevronsRight, IdCard, KeyRound, LayoutDashboard, LogOut, Menu, Palette, ScrollText, Search, ShieldCheck, Users, X } from "lucide-react";
+import { Baby, Banknote, BarChart3, Bell, Files, BedDouble, FlaskConical, HandCoins, Landmark, Pill, Tags, Building2, CalendarDays, HeartPulse, Stethoscope, ConciergeBell, Contact, Settings, ChevronsLeft, ChevronsRight, IdCard, LayoutDashboard, LogOut, Menu, Palette, ScrollText, Search, ShieldCheck, Users, X } from "lucide-react";
 import type { NavItem } from "./nav";
 
 const ICONS = { LayoutDashboard, Baby, Banknote, BarChart3, Bell, Files, BedDouble, FlaskConical, HandCoins, Landmark, Pill, Tags, CalendarDays, HeartPulse, Stethoscope, ConciergeBell, Contact, Settings, IdCard, Users, ShieldCheck, Building2, ScrollText, Palette } as const;
@@ -55,9 +55,9 @@ export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
       </Link>
     );
   };
-  const main = filtered.filter((i) => i.section === "main");
-  const admin = filtered.filter((i) => i.section === "admin");
-  const bottom = items.filter((i) => i.section === "main").slice(0, 3);
+  const main = filtered;
+  const bottom = items.slice(0, 3);
+  const settingsOn = active("/parametres") || path.startsWith("/utilisateurs") || path.startsWith("/compte") || (!!user.employeeId && path === `/personnel/${user.employeeId}`);
 
   return (
     <>
@@ -117,12 +117,6 @@ export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
 
         <nav className="-mx-1 flex flex-1 flex-col gap-1 overflow-y-auto px-1">
           {main.map(link)}
-          {admin.length > 0 && (
-            <>
-              <p className={`mt-3 mb-1 px-3 text-[11px] font-semibold tracking-wider text-muted uppercase ${compactCls}`}>Administration</p>
-              {admin.map(link)}
-            </>
-          )}
           {filtered.length === 0 && <p className="px-3 py-2 text-sm text-muted">Aucun module ne correspond.</p>}
         </nav>
 
@@ -134,10 +128,10 @@ export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
               <p className="truncate text-xs text-muted">{user.role}</p>
             </div>
           </div>
-          {user.employeeId && <Link href={`/personnel/${user.employeeId}`} title="Mon dossier" className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-ink/85 hover:bg-white/8">
-            <IdCard className="size-5 shrink-0" aria-hidden /><span className={compactCls}>Mon dossier</span></Link>}
-          <Link href="/compte/mot-de-passe" title="Mot de passe" className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-ink/85 hover:bg-white/8">
-            <KeyRound className="size-5 shrink-0" aria-hidden /><span className={compactCls}>Mot de passe</span>
+          {/* Un seul bouton : mon dossier, mot de passe et tous les modules d'administration sont dans « Paramètres » */}
+          <Link href="/parametres" title="Paramètres" aria-current={settingsOn ? "page" : undefined}
+            className={`flex min-h-11 items-center gap-3 rounded-xl border px-3 text-sm font-medium ${settingsOn ? "border-white/40 bg-white/15 text-white" : "border-transparent text-ink/85 hover:bg-white/8"}`}>
+            <Settings className="size-5 shrink-0" aria-hidden /><span className={compactCls}>Paramètres</span>
           </Link>
           <form action={logoutAction}>
             <button className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-[#ffd0d5] hover:bg-danger/15" title="Se déconnecter">

@@ -51,7 +51,8 @@ test("Scénario G — employé et paie", async (t) => {
   });
   await t.test("l'employé consulte son propre dossier ; un autre rôle est refusé", async () => {
     const n = await openAs(browser, errors, nurse.username);
-    await n.getByRole("link", { name: "Mon dossier" }).click();
+    await n.getByRole("link", { name: "Paramètres", exact: true }).click();
+    await n.getByRole("link", { name: /Mon dossier/ }).click();
     await n.waitForURL(new RegExp(`/personnel/${nurse.empId}`));
     const href = await n.getByRole("link", { name: "PDF", exact: true }).first().getAttribute("href");
     assert.equal((await n.request.get(`${BASE}${href}`)).status(), 200, "son bulletin");

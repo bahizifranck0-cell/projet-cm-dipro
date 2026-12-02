@@ -22,7 +22,7 @@ const VIEWPORTS = [
 const PAGES = ["/", "/personnel", "/personnel/nouveau", "/utilisateurs", "/utilisateurs/nouveau", "/parametres/roles",
   "/parametres/departements", "/parametres/journal", "/parametres/guide-visuel", "/compte/mot-de-passe",
   "/patients", "/patients/nouveau", "/reception", "/reception?vue=jour", "/parametres/general",
-  "/medecin", "/rendez-vous", "/parametres/specialites", "/hospitalisation", "/hospitalisation/chambres", "/parametres/formulaires", "/laboratoire", "/laboratoire/catalogue", "/pharmacie", "/pharmacie/produits/nouveau", "/caisse", "/credits", "/entreprises", "/laboratoire/banque-de-sang", "/finance", "/finance/depenses", "/finance/journal", "/finance/parametres", "/tarifs", "/documents", "/rapports"];
+  "/medecin", "/rendez-vous", "/parametres/specialites", "/hospitalisation", "/hospitalisation/chambres", "/parametres/formulaires", "/laboratoire", "/laboratoire/catalogue", "/pharmacie", "/pharmacie/produits/nouveau", "/parametres", "/caisse", "/credits", "/entreprises", "/laboratoire/banque-de-sang", "/finance", "/finance/depenses", "/finance/journal", "/finance/parametres", "/tarifs", "/documents", "/rapports"];
 
 async function session(vp: (typeof VIEWPORTS)[number]) {
   const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, locale: "fr-FR" });
@@ -80,13 +80,13 @@ test("Navigation adaptée à chaque écran", async (t) => {
     for (const l of await bottom.getByRole("link").all()) { const b = (await l.boundingBox())!; assert.ok(b.height >= 44, "zone tactile ≥ 44px"); }
     await bottom.getByRole("button", { name: "Menu" }).click();
     const side = page.locator("#cmdpro-sidebar");
-    await side.getByRole("link", { name: "Utilisateurs" }).waitFor();
+    await side.getByRole("link", { name: "Paramètres" }).waitFor();
     assert.ok((await side.boundingBox())!.x >= 0);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.getElementById("cmdpro-sidebar")!.getBoundingClientRect().right <= 0);
     await bottom.getByRole("button", { name: "Menu" }).click();
-    await side.getByRole("link", { name: "Utilisateurs" }).click();
-    await page.waitForURL(/\/utilisateurs$/);
+    await side.getByRole("link", { name: "Paramètres" }).click();
+    await page.waitForURL(/\/parametres$/);
     await page.waitForFunction(() => document.getElementById("cmdpro-sidebar")!.getBoundingClientRect().right <= 0); // se referme après navigation
   });
 
@@ -105,10 +105,10 @@ test("Navigation adaptée à chaque écran", async (t) => {
     await loginAs(page, ADMIN.u, ADMIN.p); await page.waitForURL(`${BASE}/`);
     const side = page.locator("#cmdpro-sidebar");
     assert.ok((await side.boundingBox())!.width >= 260);
-    await side.getByPlaceholder("Rechercher un module").fill("journ");
+    await side.getByPlaceholder("Rechercher un module").fill("tarif");
     assert.equal(await side.getByRole("navigation").getByRole("link").count(), 1);
-    await side.getByRole("link", { name: "Journal d'audit" }).click();
-    await page.waitForURL(/journal/);
+    await side.getByRole("link", { name: "Tarifs" }).click();
+    await page.waitForURL(/tarifs/);
     await side.getByRole("button", { name: "Replier le menu" }).click();
     await page.waitForFunction(() => document.getElementById("cmdpro-sidebar")!.getBoundingClientRect().width <= 80); // après l'animation
     await page.reload();

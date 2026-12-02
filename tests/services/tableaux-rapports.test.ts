@@ -1,5 +1,5 @@
 // Étapes 9-10 (§10, §11) : tableaux de bord par rôle (seulement les données du rôle), tableau du directeur,
-// rapports PDF et CSV de chaque service, cahier d'un patient filtré selon le rôle.
+// rapports PDF de chaque service, cahier d'un patient filtré selon le rôle.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { db } from "../../src/server/db";
@@ -11,7 +11,7 @@ import * as cons from "../../src/server/services/consultations";
 import * as billing from "../../src/server/services/billing";
 import * as cash from "../../src/server/services/cash";
 import { roleDashboard, directorDashboard } from "../../src/server/services/dashboard";
-import { reportCsv, reportPdf, reportsFor, runReport } from "../../src/server/services/report-catalog";
+import { reportPdf, reportsFor, runReport } from "../../src/server/services/report-catalog";
 import { actorWithRole, freshSeed } from "../helpers";
 
 type A = Awaited<ReturnType<typeof actorWithRole>>;
@@ -73,16 +73,14 @@ test("rapports : chaque rôle n'exporte que ceux de son service ; le directeur l
   await assert.rejects(runReport(recep.actor, "caisse-jour", { from, to, register: "MAIN" }), /ne tenez pas cette caisse/);
 });
 
-test("PDF et CSV : mêmes données, en-tête, auteur ; CSV lisible par Excel", async () => {
+test("PDF : données du rapport, en-tête, archivé dans les documents", async () => {
   const fr = await runReport(dg.actor, "financier", { from, to });
   assert.equal(fr.tables[0].rows.find((r) => r[0] === "Laboratoire")![1], "4,00 USD");
   const { pdf } = await reportPdf(dg.actor, "financier", { from, to });
   assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
   assert.ok(await db.document.findFirst({ where: { type: "REPORT", title: { startsWith: "Rapport financier" } } }), "archivé dans les documents");
-  const csv = await reportCsv(main.actor, "livre-caisse", { from, to, register: "MAIN" });
-  assert.ok(csv.startsWith("﻿Livre de caisse — Grande caisse"));
-  assert.match(csv, /Date;Libellé;Entrée;Sortie;Solde/);
-  assert.match(csv, /par Test CAISSIER-/);
+  const { pdf: book } = await reportPdf(main.actor, "livre-caisse", { from, to, register: "MAIN" });
+  assert.equal(book.subarray(0, 4).toString(), "%PDF");
   const act = await runReport(dg.actor, "activite", { from, to });
   assert.ok(act.tables[0].rows.some((r) => r[0] === "Consultations" && r[1] === "1"));
 });

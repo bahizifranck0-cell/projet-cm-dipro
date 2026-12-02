@@ -1,7 +1,7 @@
-// Téléchargement d'un rapport du §11 en PDF ou en CSV (même contenu), selon les droits du rôle.
+// Téléchargement d'un rapport du §11 en PDF, selon les droits du rôle.
 import { getActor } from "@/server/auth/current";
 import { ForbiddenError, ValidationError } from "@/server/auth/actor";
-import { reportCsv, reportPdf, REPORTS } from "@/server/services/report-catalog";
+import { reportPdf, REPORTS } from "@/server/services/report-catalog";
 import { REGISTERS } from "@/server/services/cash";
 import { db } from "@/server/db";
 import { parseFilter } from "../filters";
@@ -17,12 +17,7 @@ export async function GET(req: Request) {
   let patientId: string | undefined;
   if (sp.patient) patientId = (await db.patient.findFirst({ where: { OR: [{ id: sp.patient }, { patientNumber: sp.patient.trim().toUpperCase() }] }, select: { id: true } }))?.id ?? "introuvable";
   const p = { from: f.from, to: f.to, register, companyId: sp.entreprise || undefined, patientId };
-  const name = `${key}-${f.du}-${f.au}`;
   try {
-    if (sp.format === "csv") {
-      const csv = await reportCsv(actor, key, p);
-      return new Response(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}.csv"`, "Cache-Control": "private, no-store" } });
-    }
     const { pdf, number } = await reportPdf(actor, key, p);
     return new Response(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${number}.pdf"`, "Cache-Control": "private, no-store" } });
   } catch (e) {

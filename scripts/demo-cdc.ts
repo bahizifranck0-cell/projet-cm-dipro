@@ -34,7 +34,7 @@ import * as appts from "../src/server/services/appointments";
 
 const RealDate = globalThis.Date;
 const NOW = new Date().getTime(); // heure réelle au lancement : toutes les dates simulées s'y rapportent
-const MARK = "demo.cdc13.v1", LOCK = "demo.cdc13.verrou";
+const MARK = "demo.cdc13.v2", LOCK = "demo.cdc13.verrou";
 const DAYS = 90;
 
 // Générateur pseudo-aléatoire déterministe : la même démo à chaque construction.
@@ -168,6 +168,14 @@ async function generate(log: (m: string) => void) {
   const { "demo.admin": admin, "demo.dg": dg, "demo.accueil": recep, "demo.labo": labm, "demo.pharmacie": pharm, "demo.caisse": caisse, "demo.hospit": hp, "demo.secretaire": secr, "demo.rh": rh } = A;
 
   await billing.setRate(dg, "2800");
+  // Exemples de fiches de maternité (à adapter par les sages-femmes de l'hôpital)
+  const F = (key: string, label: string, type: string, extra: Record<string, unknown> = {}) => ({ key, label, type, ...extra });
+  for (const [context, fields] of [
+    ["MATERNITY_PRENATAL", [F("age_gestationnel", "Âge de la grossesse", "number", { unit: "semaines", required: true }), F("hauteur_uterine", "Hauteur utérine", "number", { unit: "cm" }), F("bcf", "Bruits du cœur fœtal", "number", { unit: "/min" }), F("presentation", "Présentation", "select", { options: ["Céphalique", "Siège", "Transverse"] }), F("oedemes", "Œdèmes", "checkbox")]],
+    ["MATERNITY_DELIVERY", [F("heure", "Heure de l'accouchement", "text", { required: true }), F("mode", "Mode d'accouchement", "select", { options: ["Voie basse", "Césarienne", "Ventouse"], required: true }), F("delivrance", "Délivrance complète", "checkbox"), F("pertes", "Pertes de sang estimées", "number", { unit: "ml" })]],
+    ["MATERNITY_NEWBORN", [F("poids", "Poids de naissance", "number", { unit: "g", required: true }), F("apgar1", "Apgar à 1 minute", "number"), F("apgar5", "Apgar à 5 minutes", "number"), F("sexe", "Sexe", "select", { options: ["Fille", "Garçon"] }), F("allaitement", "Mise au sein dans l'heure", "checkbox")]],
+    ["MATERNITY_POSTNATAL", [F("involution", "Involution utérine normale", "checkbox"), F("lochies", "Lochies", "select", { options: ["Normales", "Abondantes", "Malodorantes"] }), F("tension", "Tension artérielle", "text"), F("conseils", "Conseils donnés", "textarea")]],
+  ] as const) await spec.saveForm(admin, null, context, fields, true);
   const specs = {
     gen: await spec.createSpecialty(admin, { name: "Médecine générale", departmentIds: [deps["Médecine générale"]] }),
     ped: await spec.createSpecialty(admin, { name: "Pédiatrie", departmentIds: [deps["Pédiatrie"]] }),
@@ -377,6 +385,18 @@ async function generate(log: (m: string) => void) {
     visits.push(v.id);
     if (k % 2 === 0) await billing.prepayConsultation(recep, v.id, { specialtyId: specs[s].id }); // payé : attend le médecin ; sinon « à payer »
     if (k === 0) { const c = await cons.startConsultation(A[doctor[s]], v.id, specs[s].id); await cons.recordVitals(A[doctor[s]], { consultationId: c.id }, { temperature: "38.6", pulse: "96" }); await lab.requestLab(A[doctor[s]], c.id, [labs.GE, labs.NFS], "Fièvre depuis 3 jours"); }
+  }
+  // Un séjour en maternité en cours, avec une fiche de suivi prénatal remplie
+  {
+    const i = 8; // patiente de 31 ans
+    if (!pids[i]) await createPatient(i);
+    if (!(await db.visit.findFirst({ where: { patientId: pids[i], status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } } }))) {
+      setDemoClock(dayAt(0, 6, 40));
+      const v = await reception.registerArrival(recep, pids[i], { doctorId: emp["demo.gyneco"], reason: "Contractions — grossesse à terme", priority: true });
+      const bed = await db.bed.findFirst({ where: { status: "AVAILABLE" }, orderBy: { room: { code: "asc" } } });
+      const a = await hosp.admit(hp, { patientId: pids[i], type: "MATERNITY", visitId: v.id, reason: "Travail en cours", bedId: bed?.id });
+      await hosp.addMaternityRecord(hp, a.id, "MATERNITY_PRENATAL", { age_gestationnel: "39", hauteur_uterine: "33", bcf: "142", presentation: "Céphalique", oedemes: false }, "Col dilaté à 5 cm, poche des eaux intacte (démonstration).");
+    }
   }
   // une ordonnance signée à délivrer, une demande de sortie sans paiement, des dépenses en attente
   const pend = await db.prescription.findFirst({ where: { status: "PENDING", consultation: { status: "SIGNED" } } });

@@ -31,10 +31,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
             const name = `${e.firstName} ${e.lastName}`;
             const [label, tone] = STATUS[e.status];
             return (
-              <Card key={e.id} className="flex min-w-0 items-center gap-4 !p-4">
+              <Card key={e.id} className="relative flex min-w-0 cursor-pointer items-center gap-4 !p-4 transition hover:border-white/35 hover:bg-white/10 focus-within:ring-2 focus-within:ring-brand-300">
                 <Avatar employeeId={e.id} hasPhoto={!!e.photoPath} name={name} size={52} />
                 <div className="min-w-0 flex-1">
-                  <Link href={`/personnel/${e.id}`} className="block truncate font-semibold hover:underline">{e.lastName.toUpperCase()} {e.postName ?? ""} {e.firstName}</Link>
+                  <Link href={`/personnel/${e.id}`} className="block truncate font-semibold after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none">{e.lastName.toUpperCase()} {e.postName ?? ""} {e.firstName}</Link>
                   <p className="truncate text-sm text-muted">{e.position}{e.department ? ` · ${e.department.name}` : ""}</p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5"><Badge tone={tone}>{label}</Badge><Badge>{e.matricule}</Badge>{e.user && <Badge tone="blue">Compte : {e.user.username}</Badge>}</div>
                 </div>

@@ -1,5 +1,5 @@
 // Rapports du cahier des charges (§11) : PDF générés par le serveur (donc aussi hors ligne en production) avec en-tête,
-// période, date de génération et nom de l'auteur ; les mêmes données en CSV pour Excel.
+// période, date de génération et nom de l'auteur (export PDF uniquement, à la demande de l'hôpital).
 // Chaque rôle n'exporte que les rapports de son service ; le directeur les exporte tous.
 import { Prisma, type CashRegister, type Currency } from "@prisma/client";
 import { db } from "../db";
@@ -221,14 +221,4 @@ export async function reportPdf(actor: Actor, key: string, p: Params) {
   const d = await storeDocument({ type: "REPORT", title: `${r.title} — ${r.subtitle}`.slice(0, 200), pdf, number, createdById: actor.userId, patientId: p.patientId ?? null });
   await audit(actor, { action: "EXPORT", module: "reports", entityType: "Document", entityId: d.id, details: { report: key, format: "pdf" } });
   return { pdf, number };
-}
-
-/** CSV pour Excel (séparateur « ; », UTF-8 avec BOM) : un bloc par tableau. */
-export async function reportCsv(actor: Actor, key: string, p: Params) {
-  const r = await runReport(actor, key, p);
-  const q = (v: string) => (/[";\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const lines = [q(r.title), q(r.subtitle), q(`Généré le ${dt(new Date())} par ${actor.displayName}`), ""];
-  for (const t of r.tables) { if (t.title) lines.push(q(t.title)); lines.push(t.columns.map(q).join(";")); for (const row of t.rows) lines.push(row.map((c) => q(c.replace(/\n/g, " "))).join(";")); lines.push(""); }
-  await audit(actor, { action: "EXPORT", module: "reports", entityType: "Report", entityId: key, details: { report: key, format: "csv" } });
-  return "﻿" + lines.join("\r\n");
 }

@@ -1,4 +1,4 @@
-// Étapes 9-10 dans le navigateur : tableau du directeur (période, comparaison, 12 mois), tableau par rôle, rapports PDF et CSV.
+// Étapes 9-10 dans le navigateur : tableau du directeur (période, comparaison, 12 mois), tableau par rôle, rapports PDF.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
@@ -30,9 +30,8 @@ test("Tableaux de bord et rapports", async (t) => {
     await d.waitForURL(/du=2026-01-01/);
     await d.getByText(/vs période précédente|nouveau sur la période|= période précédente/).first().waitFor();
     assert.deepEqual(await axeViolations(d), []);
-    const csv = await d.request.get(`${BASE}/rapports/fichier?type=financier&format=csv&du=2026-01-01`);
-    assert.equal(csv.status(), 200); assert.match(csv.headers()["content-type"], /text\/csv/);
-    assert.match(await csv.text(), /Recettes par service/);
+    const fin = await d.request.get(`${BASE}/rapports/fichier?type=financier&format=pdf&du=2026-01-01`);
+    assert.equal(fin.status(), 200); assert.equal(fin.headers()["content-type"], "application/pdf");
     const pdf = await d.request.get(`${BASE}/rapports/fichier?type=occupation&format=pdf`);
     assert.equal(pdf.status(), 200); assert.equal(pdf.headers()["content-type"], "application/pdf");
   });

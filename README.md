@@ -24,7 +24,7 @@ Technologies : Next.js 16 (écrans + serveur), React 19, PostgreSQL 16, Prisma 6
 | Dépenses | Saisies par la grande caisse, **approuvées par le directeur**, payées par la grande caisse ; salaires du mois depuis les bulletins de paie |
 | Entreprises | Conventions, bons, relevé mensuel PDF facturé à l'entreprise, paiements à la grande caisse, créances |
 | Tableaux de bord | Un par service + **tableau du directeur** (période, service, comparaison, alertes, décisions, évolution sur 12 mois) |
-| Rapports | Les 9 rapports du cahier des charges en **PDF et CSV** (Excel), chacun réservé au service concerné |
+| Rapports | Les 9 rapports du cahier des charges en **PDF**, chacun réservé au service concerné |
 | Synchronisation | Chaque écriture alimente la file `SyncOutbox` dans la même transaction (préparation du serveur local ↔ en ligne) |
 
 Rien n'est supprimé : paiements, mouvements de caisse et de stock, cahier, constantes, compléments sont **inaltérables**
