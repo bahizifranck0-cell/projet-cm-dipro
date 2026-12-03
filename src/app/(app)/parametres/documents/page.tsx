@@ -72,15 +72,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <nav aria-label="Dossiers" className="glass h-max rounded-2xl p-3 lg:sticky lg:top-4">
         <Link href={keep({ dossier: undefined })} aria-current={!dossier ? "page" : undefined} className={`mb-1 flex items-center justify-between rounded-lg px-2 py-1.5 text-sm font-semibold ${!dossier ? "bg-white/15" : "hover:bg-white/8"}`}>Tous les dossiers<span className="tabular-nums text-muted">{Object.values(counts).reduce((a, b) => a + b, 0)}</span></Link>
         {folders.map((fo) => { const Icon = ICONS[fo.icon] ?? FolderOpen; const open = top?.key === fo.key; return (
-          <details key={fo.key} open={open} className="group">
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium hover:bg-white/8">
-              <Icon className="size-4 shrink-0 text-brand-100" aria-hidden /><Link href={keep({ dossier: fo.key })} className={`flex-1 truncate ${dossier === fo.key ? "underline underline-offset-4" : ""}`}>{fo.label}</Link><span className="tabular-nums text-xs text-muted">{folderTotal(fo.key)}</span>
-            </summary>
-            <ul className="mb-1 ml-6 border-l border-white/10 pl-2">{fo.subfolders.map((s) => (
+          <div key={fo.key}>
+            <Link href={keep({ dossier: fo.key })} aria-current={dossier === fo.key ? "page" : undefined} aria-expanded={open}
+              className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium ${dossier === fo.key ? "bg-white/15" : "hover:bg-white/8"}`}>
+              <Icon className="size-4 shrink-0 text-brand-100" aria-hidden /><span className="flex-1 truncate">{fo.label}</span><span className="tabular-nums text-xs text-muted">{folderTotal(fo.key)}</span>
+            </Link>
+            {open && <ul className="mb-1 ml-6 border-l border-white/10 pl-2">{fo.subfolders.map((s) => (
               <li key={s.key}><Link href={keep({ dossier: s.key })} aria-current={dossier === s.key ? "page" : undefined} className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 text-sm ${dossier === s.key ? "bg-white/15 font-medium text-white" : "text-ink/85 hover:bg-white/8"}`}>
                 <span className="truncate">{s.label}</span><span className={`tabular-nums text-xs ${counts[s.key] ? "text-ink" : "text-muted"}`}>{counts[s.key] ?? 0}</span></Link></li>
-            ))}</ul>
-          </details>
+            ))}</ul>}
+          </div>
         ); })}
       </nav>
 

@@ -136,10 +136,11 @@ test("Phase 12 — documents et rapports", async (t) => {
     await g.waitForURL(/\/parametres\/documents/);
     await g.goto(`${BASE}/parametres/documents?dossier=rapports.activites`);
     await g.getByText(/Rapport d'activité/).first().waitFor();
+    await g.goto(`${BASE}/parametres/documents?dossier=rh`);
     assert.equal(await g.getByRole("navigation", { name: "Dossiers" }).getByRole("link", { name: /Bulletins de paie/ }).count(), 1, "le DG a « Personnel — Voir » dans la proposition par défaut");
     const l = await openAs(browser, errors, labm.username);
-    await l.goto(`${BASE}/parametres/documents`);
-    assert.equal(await l.getByRole("navigation", { name: "Dossiers" }).getByRole("link", { name: /Bulletins de paie/ }).count(), 0, "pas de bulletins sans droit RH");
+    await l.goto(`${BASE}/parametres/documents?dossier=rh`);
+    assert.equal(await l.getByRole("navigation", { name: "Dossiers" }).getByRole("link", { name: /Bulletins de paie|RH et administration/ }).count(), 0, "pas de bulletins sans droit RH");
     await l.getByRole("heading", { name: "Documents", exact: true }).waitFor();
   });
   await t.test("aucune erreur dans la console", () => assert.deepEqual(errors, []));

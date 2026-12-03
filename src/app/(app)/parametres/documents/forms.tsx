@@ -38,6 +38,7 @@ export function ImportForm({ folders, departments, employees, accept, defaultFol
         {showPatient && <Field label="Patient concerné (n° de dossier)" name="patient" state={state}><Input name="patient" placeholder="ex. CMD-2026-00012" state={state} /></Field>}
       </div>
       <Field label="Description" name="description" state={state}><Textarea name="description" rows={3} state={state} /></Field>
+      {state?.field === "doublon" && <p role="alert" className="text-sm text-danger">{state.error}</p>}
       {state?.field === "doublon" && <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="doublon" value="1" className="mt-0.5 size-4" /><span>Enregistrer quand même ce fichier en double</span></label>}
       <FormMessage state={state} />
       <SubmitButton pendingLabel="Envoi…"><Upload className="size-4" />Déposer le document</SubmitButton>

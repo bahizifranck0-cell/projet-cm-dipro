@@ -64,7 +64,7 @@ test("Bibliothèque documentaire", async (t) => {
   });
   await t.test("recherche et filtres (patient, période)", async () => {
     await a.goto(`${BASE}/parametres/documents`);
-    await a.getByLabel("Recherche").fill(patientLast);
+    await a.getByRole("textbox", { name: "Recherche", exact: true }).fill(patientLast);
     await a.getByRole("button", { name: "Rechercher" }).click();
     await a.waitForURL(/q=/);
     await a.getByRole("link", { name: new RegExp(receiptNumber) }).waitFor();
