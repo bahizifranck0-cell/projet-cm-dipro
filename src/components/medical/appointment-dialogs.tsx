@@ -53,7 +53,7 @@ export function AppointmentActions({ id, label, patientId, booked, scheduled, ca
   const [, arrive] = useActionToast(appointmentArrivalAction.bind(null, id, patientId));
   useEffect(() => { if (mState?.ok || cState?.ok || rState?.ok) setMode(null); }, [mState, cState, rState]);
   const others = doctors.filter((d) => d.id !== currentDoctorId);
-  return (<div className="relative z-10 flex flex-wrap gap-2">
+  return (<div className="relative z-10 flex flex-wrap gap-2 [&>form]:contents">
     {booked && canArrive && <form action={arrive}><SubmitButton pendingLabel="Enregistrement…" aria-label={`Enregistrer l'arrivée — ${label}`}><LogIn className="size-4" />Enregistrer l'arrivée</SubmitButton></form>}
     {booked && scheduled && canEdit && <form action={confirm}><SubmitButton variant="secondary" pendingLabel="…" aria-label={`Confirmer ${label}`}><CheckCircle2 className="size-4" />Confirmer</SubmitButton></form>}
     {canReassign && <Button variant="secondary" onClick={() => setMode("reassign")} aria-label={`Réaffecter ${label}`}><UserRoundCog className="size-4" />Réaffecter</Button>}

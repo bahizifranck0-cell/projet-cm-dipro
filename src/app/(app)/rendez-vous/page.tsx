@@ -75,7 +75,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <PageHeader title="Rendez-vous" subtitle={all ? "Tous les médecins — par département et par médecin" : `Vos rendez-vous et vos patients — Dr ${actor.displayName}`} />
       {!all && !actor.employeeId && <div className="mb-4"><Alert tone="warning" title="Compte non rattaché">Votre compte n'est lié à aucun dossier employé : aucun rendez-vous ne peut vous être attribué.</Alert></div>}
 
-      <nav aria-label="Vues des rendez-vous" className="mb-4 flex gap-1 overflow-x-auto rounded-2xl border border-white/15 bg-white/5 p-1" tabIndex={0}>
+      <nav aria-label="Vues des rendez-vous" className="mb-4 flex gap-1 overflow-x-auto rounded-2xl lg:flex-wrap border border-white/15 bg-white/5 p-1" tabIndex={0}>
         {VIEWS.map((v) => (
           <Link key={v.key} href={keep({ vue: v.key, statut: undefined })} aria-current={vue === v.key ? "page" : undefined}
             className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium ${vue === v.key ? "bg-white/15 text-white" : "text-ink/85 hover:bg-white/8"}`}>
@@ -118,8 +118,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                   const canReassign = canEdit && [...BOOKED, ...QUEUED].includes(a.status);
                   const time = vue === "arrives" && a.arrivedAt ? a.arrivedAt : vue === "terminees" && a.completedAt ? a.completedAt : a.scheduledAt;
                   return (
-                    <li key={a.id} className="glass relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-2xl p-4 transition hover:border-white/35 hover:bg-white/10 focus-within:ring-2 focus-within:ring-brand-300 lg:flex-row lg:items-center">
-                      <div className="w-28 shrink-0">
+                    <li key={a.id} className="glass relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-2xl p-4 transition hover:border-white/35 hover:bg-white/10 focus-within:ring-2 focus-within:ring-brand-300">
+                      <div className="flex min-w-0 items-start gap-4">
+                      <div className="w-24 shrink-0">
                         <p className="text-xl font-semibold tabular-nums">{hm.format(time)}</p>
                         <p className="text-xs text-muted">{vue === "arrives" ? "arrivé" : vue === "terminees" ? "terminé" : "prévu"}{(vue === "historique" || sp.q || vue === "attente" || vue === "en-cours") && ` · ${short.format(time)}`}</p>
                       </div>
@@ -132,7 +133,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                         <p className="truncate text-sm text-muted">{a.patient.patientNumber} · {a.number}{a.specialty && ` · ${a.specialty.name}`} · {a.reason}</p>
                         {vue !== "programmes" && booked && a.scheduledAt < endOfToday && <p className="text-xs text-amber-200">Arrivée pas encore enregistrée</p>}
                       </div>
-                      <div className="relative z-10 flex flex-wrap gap-2">
+                      </div>
+                      <div className="relative z-10 flex flex-wrap gap-2 sm:pl-28">
                         <Link href={`/rendez-vous/${a.id}`} className={buttonClass("secondary")} aria-label={`Suivi du rendez-vous ${a.number}`}><ClipboardList className="size-4" />Suivi</Link>
                         {doc && <a href={`/fichiers/documents/${doc.id}`} target="_blank" className={buttonClass("secondary")} aria-label={`Imprimer le rendez-vous ${a.number}`}><FileText className="size-4" />Imprimer</a>}
                         {(booked || canReassign) && (canEdit || canArrive) && (
