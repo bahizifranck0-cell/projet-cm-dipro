@@ -33,7 +33,7 @@ function KpiCard({ k }: { k: Kpi }) {
 function DataTable({ t, limit }: { t: Table; limit?: number }) {
   const rows = limit ? t.rows.slice(0, limit) : t.rows;
   return (
-    <div className="glass rounded-2xl p-4">
+    <div className="glass min-w-0 rounded-2xl p-4">
       {t.title && <h3 className="mb-3 text-sm font-semibold">{t.title}</h3>}
       {!t.rows.length ? <p className="text-sm text-muted">Aucune donnée sur la période.</p> : (
         <div className="scroll-area">
@@ -52,11 +52,11 @@ function SectionView({ s, compact }: { s: Section; compact?: boolean }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">{s.kpis.map((k) => <KpiCard key={k.label} k={k} />)}</div>
-      {s.charts.length > 0 && <div className="grid gap-4 lg:grid-cols-2">{s.charts.map((c) => <ReportChart key={c.title} chart={c} />)}</div>}
+      {s.charts.length > 0 && <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">{s.charts.map((c) => <ReportChart key={c.title} chart={c} />)}</div>}
       {s.tables.length > 0 && (compact
-        ? <div className="grid gap-4">{s.tables.map((t, i) => <DataTable key={`${t.title}${i}`} t={t} limit={8} />)}</div>
+        ? <div className="grid min-w-0 grid-cols-1 gap-4">{s.tables.map((t, i) => <DataTable key={`${t.title}${i}`} t={t} limit={8} />)}</div>
         : <details className="group" open={s.charts.length === 0}><summary className="cursor-pointer text-sm font-semibold text-brand-100">Tableaux détaillés ({s.tables.length})</summary>
-          <div className="mt-3 grid gap-4">{s.tables.map((t, i) => <DataTable key={`${t.title}${i}`} t={t} />)}</div></details>)}
+          <div className="mt-3 grid min-w-0 grid-cols-1 gap-4">{s.tables.map((t, i) => <DataTable key={`${t.title}${i}`} t={t} />)}</div></details>)}
       {s.notes.map((n) => <Alert key={n} tone="info">{n}</Alert>)}
     </div>
   );
