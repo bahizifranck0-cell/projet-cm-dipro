@@ -31,7 +31,7 @@ function ValueTable({ c, fmt }: { c: ChartData; fmt: (v: number) => string }) {
   const labels = c.series[0]?.points.map((p) => p.label) ?? [];
   return (
     <details className="mt-2 text-xs"><summary className="cursor-pointer text-muted">Voir les valeurs</summary>
-      <div className="scroll-area"><table className="mt-2 w-full text-left"><thead><tr><th className="py-1 font-medium text-muted">Libellé</th>{c.series.map((s) => <th key={s.name} className="py-1 text-right font-medium text-muted">{s.name}</th>)}</tr></thead>
+      <div className="scroll-area" tabIndex={0} role="region" aria-label={`Valeurs : ${c.title}`}><table className="mt-2 w-full text-left"><thead><tr><th className="py-1 font-medium text-muted">Libellé</th>{c.series.map((s) => <th key={s.name} className="py-1 text-right font-medium text-muted">{s.name}</th>)}</tr></thead>
         <tbody>{labels.map((l, i) => <tr key={`${l}${i}`} className="border-t border-white/10"><td className="py-1">{l}</td>{c.series.map((s) => <td key={s.name} className="py-1 text-right tabular-nums">{fmt(s.points[i]?.value ?? 0)}</td>)}</tr>)}</tbody></table></div>
     </details>
   );

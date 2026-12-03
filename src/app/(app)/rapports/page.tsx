@@ -36,7 +36,7 @@ function DataTable({ t, limit }: { t: Table; limit?: number }) {
     <div className="glass min-w-0 rounded-2xl p-4">
       {t.title && <h3 className="mb-3 text-sm font-semibold">{t.title}</h3>}
       {!t.rows.length ? <p className="text-sm text-muted">Aucune donnée sur la période.</p> : (
-        <div className="scroll-area">
+        <div className="scroll-area" tabIndex={0} role="region" aria-label={t.title ?? "Tableau"}>
           <table className="w-full min-w-[480px] text-left text-sm">
             <thead><tr>{t.columns.map((c, i) => <th key={c} className={`border-b border-white/15 py-2 pr-3 font-medium text-muted ${t.align?.[i] === "right" ? "text-right" : ""}`}>{c}</th>)}</tr></thead>
             <tbody>{rows.map((r, j) => <tr key={j} className="border-b border-white/8">{r.map((c, i) => <td key={i} className={`py-1.5 pr-3 align-top ${t.align?.[i] === "right" ? "text-right tabular-nums" : ""}`}>{c}</td>)}</tr>)}</tbody>
