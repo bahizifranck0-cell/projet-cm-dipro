@@ -32,7 +32,7 @@ const period = (p: Params) => `Du ${day(p.from)} au ${day(new Date(p.to.getTime(
 const W = (n: number) => Array(n).fill(Math.floor(495 / n));
 
 // ── 1. Rapport de caisse journalier (clôture), pour chaque caisse ──
-async function cashDay(_a: Actor, p: Params): Promise<Report> {
+export async function cashDay(_a: Actor, p: Params): Promise<Report> {
   const register = p.register ?? "MAIN";
   const sessions = await db.cashSession.findMany({ where: { register, openedAt: { gte: p.from, lt: p.to } }, orderBy: { openedAt: "asc" }, include: { operations: true } });
   const tables: Table[] = [];
@@ -54,7 +54,7 @@ async function cashDay(_a: Actor, p: Params): Promise<Report> {
 }
 
 // ── 2. Livre de caisse sur une période (grande caisse) ──
-async function cashBook(_a: Actor, p: Params): Promise<Report> {
+export async function cashBook(_a: Actor, p: Params): Promise<Report> {
   const register = p.register ?? "MAIN";
   const ops = await db.cashOperation.findMany({ where: { register, createdAt: { gte: p.from, lt: p.to } }, orderBy: { createdAt: "asc" } });
   const tables: Table[] = [];
@@ -84,7 +84,7 @@ export async function revenueByService(from: Date, to: Date) {
   }
   return out;
 }
-async function financial(_a: Actor, p: Params): Promise<Report> {
+export async function financial(_a: Actor, p: Params): Promise<Report> {
   const rev = await revenueByService(p.from, p.to);
   const exp = await db.expense.findMany({ where: { status: "PAID", paidAt: { gte: p.from, lt: p.to } }, include: { category: true } });
   const byCat: Record<string, Record<string, Prisma.Decimal>> = {};
@@ -98,7 +98,7 @@ async function financial(_a: Actor, p: Params): Promise<Report> {
 }
 
 // ── 4. Rapport d'activité ──
-async function activity(a: Actor, p: Params): Promise<Report> {
+export async function activity(a: Actor, p: Params): Promise<Report> {
   const r = await buildReport(a, { from: p.from, to: p.to });
   const old = await db.visit.findMany({ where: { arrivedAt: { gte: p.from, lt: p.to }, status: { not: "CANCELLED" } }, select: { patientId: true, patient: { select: { createdAt: true } } }, distinct: ["patientId"] });
   const known = old.filter((v) => v.patient.createdAt < p.from).length;
@@ -112,7 +112,7 @@ async function activity(a: Actor, p: Params): Promise<Report> {
 }
 
 // ── 5. Rapport de pharmacie : état et valeur du stock, mouvements, péremptions ──
-async function pharmacy(_a: Actor, p: Params): Promise<Report> {
+export async function pharmacy(_a: Actor, p: Params): Promise<Report> {
   const products = await db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, include: { lots: { where: { quantityOnHand: { gt: 0 } } } } });
   const mv = await db.stockMovement.groupBy({ by: ["type"], where: { at: { gte: p.from, lt: p.to } }, _count: { _all: true }, _sum: { quantity: true } });
   const limit = new Date(Date.now() + 30 * 86400e3);
@@ -126,7 +126,7 @@ async function pharmacy(_a: Actor, p: Params): Promise<Report> {
 }
 
 // ── 6. Rapport de laboratoire : analyses par catégorie, résultats critiques ──
-async function laboratory(_a: Actor, p: Params): Promise<Report> {
+export async function laboratory(_a: Actor, p: Params): Promise<Report> {
   const items = await db.labRequestItem.findMany({ where: { labRequest: { requestedAt: { gte: p.from, lt: p.to }, status: { not: "CANCELLED" } } }, include: { labTest: true, labRequest: { include: { patient: true } } } });
   const byCat = new Map<string, { n: number; abnormal: number; critical: number }>();
   for (const i of items) { const k = i.labTest.category ?? "Sans catégorie"; const c = byCat.get(k) ?? { n: 0, abnormal: 0, critical: 0 }; c.n++; if (i.interpretation === "ABNORMAL") c.abnormal++; if (i.interpretation === "CRITICAL") c.critical++; byCat.set(k, c); }
@@ -149,7 +149,7 @@ export async function bedOccupancy(from: Date, to: Date) {
     return { room: r, beds, nights, capacity: beds * span, rate: beds ? Math.min(100, Math.round((nights / (beds * span)) * 100)) : 0 };
   });
 }
-async function occupancy(_a: Actor, p: Params): Promise<Report> {
+export async function occupancy(_a: Actor, p: Params): Promise<Report> {
   const rows = await bedOccupancy(p.from, p.to);
   const [adm, dis] = await Promise.all([db.admission.count({ where: { admittedAt: { gte: p.from, lt: p.to } } }), db.admission.count({ where: { dischargedAt: { gte: p.from, lt: p.to } } })]);
   const n = rows.reduce((a, r) => a + r.nights, 0), cap = rows.reduce((a, r) => a + r.capacity, 0);
@@ -160,7 +160,7 @@ async function occupancy(_a: Actor, p: Params): Promise<Report> {
 }
 
 // ── 8. Relevé mensuel par entreprise sous convention ──
-async function companyReport(a: Actor, p: Params): Promise<Report> {
+export async function companyReport(a: Actor, p: Params): Promise<Report> {
   if (!p.companyId) throw new ValidationError("Choisissez l'entreprise.", "entreprise");
   const per = new Date(p.to.getTime() - 1 + 2 * 3600e3).toISOString().slice(0, 7);
   const { company, charges } = await companyStatement(a, p.companyId, per);
@@ -174,7 +174,7 @@ async function companyReport(a: Actor, p: Params): Promise<Report> {
 }
 
 // ── 9. Cahier d'un patient sur une période (filtré selon le rôle) ──
-async function patientBook(a: Actor, p: Params): Promise<Report> {
+export async function patientBook(a: Actor, p: Params): Promise<Report> {
   if (!p.patientId) throw new ValidationError("Choisissez le patient.", "patient");
   const pt = await db.patient.findUnique({ where: { id: p.patientId } });
   if (!pt) throw new ValidationError("Patient introuvable.", "patient");

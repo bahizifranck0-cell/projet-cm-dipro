@@ -48,7 +48,7 @@ export function PatientTimeline({ entries, types, filters, patientId }: { entrie
           <select name="type" defaultValue={filters.type ?? ""} className="field !w-auto"><option value="">Tous</option>{types.map((t) => <option key={t} value={t}>{TIMELINE_LABEL[t]}</option>)}</select></label>
         <label className="inline-flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="groupe" value="visite" defaultChecked={grouped} className="size-4" />Regrouper par visite</label>
         <button className={buttonClass("secondary")}>Afficher</button>
-        {patientId && <a href={`/rapports/fichier?type=cahier-patient&format=pdf&patient=${patientId}&du=${filters.du || "2000-01-01"}${filters.au ? `&au=${filters.au}` : ""}`} className={buttonClass("ghost")}>Cahier en PDF</a>}
+        {patientId && <a href={`/rapports/pdf?cat=cahier&patient=${patientId}&du=${filters.du || "2000-01-01"}${filters.au ? `&au=${filters.au}` : ""}`} className={buttonClass("ghost")}>Cahier en PDF</a>}
       </form>
       {entries.length === 0 ? <EmptyState title="Aucune entrée dans le cahier pour ces critères." /> : grouped ? (
         <div className="space-y-5">{groups.map((g) => (

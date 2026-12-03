@@ -1,4 +1,4 @@
-import { reportsFor } from "@/server/services/report-catalog";
+import { categoriesFor } from "@/server/services/report-hub";
 import type { Actor } from "@/server/auth/actor";
 import { can } from "@/server/auth/actor";
 
@@ -29,8 +29,7 @@ export function navFor(actor: Actor, counts: Record<string, number> = {}): NavIt
     { href: "/tarifs", label: "Tarifs", icon: "Tags", section: "main", show: can(actor, "billing", "view") },
     { href: "/rendez-vous", label: "Rendez-vous", icon: "CalendarDays", section: "main", show: can(actor, "appointments", "view") },
     { href: "/documents", label: "Documents", icon: "Files", section: "main", show: can(actor, "documents", "view") },
-    { href: "/rapports", label: "Rapports", icon: "BarChart3", section: "main", show: can(actor, "reports", "view") },
-    { href: "/rapports/fichiers", label: "Rapports PDF", short: "Rapports PDF", icon: "Files", section: "main", show: reportsFor(actor).length > 0 },
+    { href: "/rapports", label: "Rapports", icon: "BarChart3", section: "main", show: categoriesFor(actor).some((c) => c.key !== "cahier") },
     { href: "/personnel", label: "Personnel", icon: "IdCard", section: "main", show: can(actor, "hr", "view") },
   ];
   const badges: Record<string, number> = {};

@@ -119,9 +119,13 @@ test("Phase 12 — documents et rapports", async (t) => {
   const g = await openAs(browser, errors, dg.username);
   await t.test("rapports calculés et export PDF", async () => {
     await g.goto(`${BASE}/rapports`);
-    await g.getByRole("heading", { name: "Activités médicales" }).waitFor();
-    await g.getByText(`Dr ${doc.last} Moise`, { exact: true }).waitFor();
-    const href = await g.getByRole("link", { name: "Exporter en PDF" }).getAttribute("href");
+    await g.getByRole("heading", { name: "Vue générale" }).waitFor();
+    await g.getByRole("navigation", { name: "Catégories de rapports" }).getByRole("link", { name: "Activité médicale" }).click();
+    await g.getByRole("heading", { name: "Rapport d'activité médicale" }).waitFor();
+    await g.getByRole("link", { name: "Exporter cette catégorie en PDF" }).click();
+    await g.getByRole("button", { name: "Aperçu" }).click();
+    await g.getByRole("heading", { name: "Aperçu du PDF" }).waitFor();
+    const href = await g.getByRole("link", { name: "Générer et télécharger le PDF" }).getAttribute("href");
     const res = await g.request.get(`${BASE}${href}`);
     assert.equal(res.status(), 200); assert.equal(res.headers()["content-type"], "application/pdf");
     assert.ok(await db.document.findFirst({ where: { type: "REPORT", createdById: dg.userId } }));

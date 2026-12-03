@@ -57,10 +57,12 @@ test("Paramètres, personnel, maternité, rapports", async (t) => {
   });
   await t.test("rapports : PDF seulement", async () => {
     const a = await openAs(browser, errors, ADMIN.u, ADMIN.p);
-    await a.goto(`${BASE}/rapports/fichiers`);
-    await a.getByRole("heading", { name: "Rapports PDF" }).waitFor();
+    await a.goto(`${BASE}/rapports/fichiers`); // l'ancienne page mène à la zone unique d'export
+    await a.waitForURL(/vue=exporter/);
+    await a.getByRole("heading", { name: "Générer et exporter les rapports" }).waitFor();
     assert.equal(await a.getByRole("button", { name: /CSV/ }).count(), 0);
-    assert.ok(await a.getByRole("button", { name: "Télécharger le PDF" }).count() > 0);
+    await a.getByRole("button", { name: "Générer le PDF" }).waitFor();
+    assert.equal(await a.getByRole("link", { name: "Rapports PDF" }).count(), 0, "un seul module Rapports dans le menu");
   });
   assert.deepEqual(errors, []);
 });

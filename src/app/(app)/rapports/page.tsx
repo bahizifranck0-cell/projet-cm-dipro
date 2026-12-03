@@ -1,57 +1,177 @@
-import { Download } from "lucide-react";
-import { requirePage } from "@/server/auth/current";
-import { can } from "@/server/auth/actor";
-import { buildReport, LABELS } from "@/server/services/reports";
-import { fmtMoney } from "@/server/services/billing";
-import { listDoctors } from "@/server/services/reception";
-import { listSpecialties } from "@/server/services/specialties";
+// Module RAPPORTS : un seul module, un tableau de bord analytique par catégorie (onglets), des filtres communs
+// (période, département) et une seule zone « Générer et exporter » qui produit un PDF consolidé.
+// Toutes les valeurs viennent des données de CMD Pro (voir report-hub.ts) ; rien n'est inventé.
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Eye, FileDown, Info } from "lucide-react";
+import { requireActor } from "@/server/auth/current";
+import { ForbiddenError, ValidationError } from "@/server/auth/actor";
+import { buildSections, categoriesFor, periodLabel, previous, type Kpi, type Section } from "@/server/services/report-hub";
+import type { Table } from "@/server/services/report-catalog";
 import { listDepartments } from "@/server/services/departments";
-import { Card, PageHeader, StatCard } from "@/components/ui/card";
+import { db } from "@/server/db";
+import { Alert, PageHeader } from "@/components/ui/card";
 import { buttonClass } from "@/components/ui/button-class";
-import { parseFilter, type RawFilter } from "./filters";
+import { ReportChart } from "@/components/ui/report-charts";
+import { hubQuery, parseHub, type HubSearch } from "./hub-params";
 
 export const metadata = { title: "Rapports" };
-const Bars = ({ rows }: { rows: { name: string; count: number }[] }) => {
-  const max = Math.max(1, ...rows.map((r) => r.count));
-  return rows.length === 0 ? <p className="text-sm text-muted">Aucune donnée sur la période.</p> : (
-    <ul className="space-y-2">{rows.map((r) => <li key={r.name} className="text-sm"><div className="mb-1 flex justify-between gap-2"><span>{r.name}</span><strong>{r.count}</strong></div>
-      <div className="h-2 rounded-full bg-white/10" aria-hidden><div className="h-2 rounded-full bg-brand-400" style={{ width: `${(r.count / max) * 100}%` }} /></div></li>)}</ul>);
-};
-export default async function Page({ searchParams }: { searchParams: Promise<RawFilter> }) {
-  const actor = await requirePage("reports", "view");
+const EXPORT = "exporter";
+
+function KpiCard({ k }: { k: Kpi }) {
+  const Icon = k.trend === "up" ? ArrowUpRight : k.trend === "down" ? ArrowDownRight : ArrowRight;
+  return (
+    <div className="glass rounded-2xl p-4">
+      <p className="text-sm text-muted">{k.label}</p>
+      <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{k.value}</p>
+      {k.delta && <p className="mt-1 flex items-center gap-1 text-xs text-ink/85"><Icon className="size-3.5 shrink-0" aria-hidden />{k.delta}</p>}
+      {k.hint && <p className="mt-0.5 text-xs text-muted">{k.hint}</p>}
+    </div>
+  );
+}
+
+function DataTable({ t, limit }: { t: Table; limit?: number }) {
+  const rows = limit ? t.rows.slice(0, limit) : t.rows;
+  return (
+    <div className="glass rounded-2xl p-4">
+      {t.title && <h3 className="mb-3 text-sm font-semibold">{t.title}</h3>}
+      {!t.rows.length ? <p className="text-sm text-muted">Aucune donnée sur la période.</p> : (
+        <div className="scroll-area">
+          <table className="w-full min-w-[480px] text-left text-sm">
+            <thead><tr>{t.columns.map((c, i) => <th key={c} className={`border-b border-white/15 py-2 pr-3 font-medium text-muted ${t.align?.[i] === "right" ? "text-right" : ""}`}>{c}</th>)}</tr></thead>
+            <tbody>{rows.map((r, j) => <tr key={j} className="border-b border-white/8">{r.map((c, i) => <td key={i} className={`py-1.5 pr-3 align-top ${t.align?.[i] === "right" ? "text-right tabular-nums" : ""}`}>{c}</td>)}</tr>)}</tbody>
+          </table>
+          {limit && t.rows.length > limit && <p className="mt-2 text-xs text-muted">… et {t.rows.length - limit} ligne(s) de plus dans le PDF.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SectionView({ s, compact }: { s: Section; compact?: boolean }) {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">{s.kpis.map((k) => <KpiCard key={k.label} k={k} />)}</div>
+      {s.charts.length > 0 && <div className="grid gap-4 lg:grid-cols-2">{s.charts.map((c) => <ReportChart key={c.title} chart={c} />)}</div>}
+      {s.tables.length > 0 && (compact
+        ? <div className="grid gap-4">{s.tables.map((t, i) => <DataTable key={`${t.title}${i}`} t={t} limit={8} />)}</div>
+        : <details className="group" open={s.charts.length === 0}><summary className="cursor-pointer text-sm font-semibold text-brand-100">Tableaux détaillés ({s.tables.length})</summary>
+          <div className="mt-3 grid gap-4">{s.tables.map((t, i) => <DataTable key={`${t.title}${i}`} t={t} />)}</div></details>)}
+      {s.notes.map((n) => <Alert key={n} tone="info">{n}</Alert>)}
+    </div>
+  );
+}
+
+export default async function Page({ searchParams }: { searchParams: Promise<HubSearch> }) {
+  const actor = await requireActor();
+  const cats = categoriesFor(actor);
+  const tabs = cats.filter((c) => c.key !== "cahier");
+  if (!tabs.length) redirect("/acces-refuse");
   const sp = await searchParams;
-  const f = parseFilter(sp);
-  const [r, doctors, specs, deps] = await Promise.all([buildReport(actor, f), listDoctors(), listSpecialties(), listDepartments()]);
-  const qs = new URLSearchParams(Object.entries({ du: f.du, au: f.au, medecin: sp.medecin ?? "", specialite: sp.specialite ?? "", service: sp.service ?? "" }).filter(([, v]) => v)).toString();
+  const p = await parseHub(sp);
+  const vue = p.vue === EXPORT ? EXPORT : tabs.some((t) => t.key === p.vue) ? p.vue : tabs[0].key;
+  const deps = await listDepartments();
+  const P = previous(p.f);
+  const href = (v: string) => `/rapports?${hubQuery(p, { vue: v })}`;
+  const today = new Date(Date.now() + 2 * 3600e3).toISOString().slice(0, 10);
+  const minus = (d: number) => new Date(Date.now() + 2 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
+  const presets = [
+    { label: "Ce mois", du: `${today.slice(0, 7)}-01`, au: today },
+    { label: "30 derniers jours", du: minus(29), au: today },
+    { label: "3 derniers mois", du: minus(89), au: today },
+    { label: "Cette année", du: `${today.slice(0, 4)}-01-01`, au: today },
+  ];
+
+  let body: React.ReactNode;
+  if (vue === EXPORT) {
+    const chosen = p.cats.length ? p.cats : tabs.map((t) => t.key);
+    const canCompany = cats.some((c) => c.key === "entreprises");
+    const companies = canCompany ? await db.company.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
+    let preview: React.ReactNode = null;
+    if (p.preview) {
+      try {
+        if (!p.cats.length) throw new ValidationError("Choisissez au moins une catégorie de rapport.", "cat");
+        const { sections } = await buildSections(actor, p.cats, p.f);
+        preview = (
+          <div className="mt-6 space-y-8" id="apercu">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div><h2 className="text-lg font-semibold">Aperçu du PDF</h2><p className="text-sm text-muted">{sections.length} catégorie(s) · {periodLabel(p.f)} — le PDF reprend ces indicateurs, ces graphiques et tous les tableaux.</p></div>
+              <a href={`/rapports/pdf?${hubQuery(p, { cat: p.cats, patient: p.patientNumber || undefined, entreprise: p.f.companyId, detail: p.f.detail ? "1" : undefined })}`} className={buttonClass()}><FileDown className="size-4" />Générer et télécharger le PDF</a>
+            </div>
+            {sections.map((s, i) => <section key={s.key} aria-labelledby={`ap-${s.key}`} className="space-y-3"><h3 id={`ap-${s.key}`} className="text-base font-semibold">{sections.length > 1 ? `${i + 1}. ` : ""}{s.title}</h3><SectionView s={s} compact /></section>)}
+          </div>
+        );
+      } catch (e) {
+        if (!(e instanceof ValidationError || e instanceof ForbiddenError)) throw e;
+        preview = <div className="mt-4"><Alert tone="danger">{e.message}</Alert></div>;
+      }
+    }
+    body = (<>
+      <form action="/rapports" method="get" className="glass space-y-5 rounded-2xl p-5">
+        <input type="hidden" name="vue" value={EXPORT} /><input type="hidden" name="apercu" value="1" />
+        <div>
+          <h2 className="text-lg font-semibold">Générer et exporter les rapports</h2>
+          <p className="mt-1 text-sm text-muted">Choisissez la période, le département et les catégories : un seul PDF A4 les réunit (logo officiel, indicateurs, graphiques, tableaux détaillés, pagination). Il est aussi archivé dans « Documents ».</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block"><span className="mb-1 block text-sm">Du</span><input type="date" name="du" defaultValue={p.du} className="field" required /></label>
+          <label className="block"><span className="mb-1 block text-sm">Au</span><input type="date" name="au" defaultValue={p.au} className="field" required /></label>
+          <label className="block"><span className="mb-1 block text-sm">Département</span><select name="service" defaultValue={p.departmentId ?? ""} className="field"><option value="">Tous les départements</option>{deps.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+        </div>
+        <fieldset>
+          <legend className="mb-2 text-sm font-semibold">Catégories à inclure</legend>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {cats.map((c) => (
+              <label key={c.key} className="flex cursor-pointer gap-3 rounded-xl border border-white/15 p-3 hover:bg-white/5 has-[:checked]:border-brand-300/60 has-[:checked]:bg-brand-500/10">
+                <input type="checkbox" name="cat" value={c.key} defaultChecked={chosen.includes(c.key)} className="mt-1 size-4 shrink-0 accent-[#338ced]" />
+                <span><span className="block text-sm font-medium">{c.label}</span><span className="block text-xs text-muted">{c.description}</span></span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {cats.some((c) => c.key === "cahier") && <label className="block"><span className="mb-1 block text-sm">N° de dossier du patient <span className="text-muted">(pour « Cahier d&apos;un patient »)</span></span><input name="patient" defaultValue={p.patientNumber} className="field" placeholder="ex. CMD-2026-00012" /></label>}
+          {canCompany && <label className="block"><span className="mb-1 block text-sm">Relevé détaillé d&apos;une entreprise <span className="text-muted">(facultatif)</span></span><select name="entreprise" defaultValue={p.f.companyId ?? ""} className="field"><option value="">Aucun</option>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+        </div>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="detail" value="1" defaultChecked={p.f.detail} className="mt-0.5 size-4 accent-[#338ced]" /><span>Inclure le détail ligne par ligne (livres de caisse) <span className="block text-xs text-muted">Sinon le PDF reste une synthèse : indicateurs, graphiques et tableaux récapitulatifs.</span></span></label>
+        <div className="flex flex-wrap gap-2">
+          <button className={buttonClass("secondary")}><Eye className="size-4" />Aperçu</button>
+          <button formAction="/rapports/pdf" className={buttonClass()}><FileDown className="size-4" />Générer le PDF</button>
+        </div>
+      </form>
+      {preview}
+    </>);
+  } else {
+    const { sections } = await buildSections(actor, [vue], p.f);
+    const s = sections[0];
+    body = (<>
+      <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+        <div><h2 className="text-lg font-semibold">{s.title}</h2><p className="text-sm text-muted">{s.description}</p></div>
+        <Link href={`/rapports?${hubQuery(p, { vue: EXPORT, cat: vue })}`} className="text-sm font-medium text-brand-100 underline-offset-4 hover:underline">Exporter cette catégorie en PDF</Link>
+      </div>
+      <SectionView s={s} />
+    </>);
+  }
+
   return (<>
-    <PageHeader title="Rapports et statistiques" subtitle="Calculés sur les données réelles de la période" actions={can(actor, "reports", "export") && <a href={`/rapports/export?${qs}`} className={buttonClass()}><Download className="size-4" />Exporter en PDF</a>} />
-    <form className="glass mb-5 grid gap-3 rounded-2xl p-4 sm:grid-cols-2 lg:grid-cols-6 lg:items-end">
-      <label className="block"><span className="mb-1 block text-sm">Du</span><input type="date" name="du" defaultValue={f.du} className="field" /></label>
-      <label className="block"><span className="mb-1 block text-sm">Au</span><input type="date" name="au" defaultValue={f.au} className="field" /></label>
-      <label className="block"><span className="mb-1 block text-sm">Médecin</span><select name="medecin" defaultValue={sp.medecin ?? ""} className="field"><option value="">Tous</option>{doctors.map((d) => <option key={d.id} value={d.id}>Dr {d.lastName.toUpperCase()}</option>)}</select></label>
-      <label className="block"><span className="mb-1 block text-sm">Spécialité</span><select name="specialite" defaultValue={sp.specialite ?? ""} className="field"><option value="">Toutes</option>{specs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-      <label className="block"><span className="mb-1 block text-sm">Service</span><select name="service" defaultValue={sp.service ?? ""} className="field"><option value="">Tous</option>{deps.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-      <button className={buttonClass("secondary")}>Afficher</button>
-    </form>
-    <h2 className="mb-3 text-lg font-semibold">Activités médicales</h2>
-    <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-      <StatCard label="Nouveaux patients" value={r.medical.newPatients} /><StatCard label="Passages" value={r.medical.visits} /><StatCard label="Consultations" value={r.medical.consultations} tone="green" />
-      <StatCard label="Hospitalisations / urgences" value={Object.values(r.medical.admissions).reduce((a, b) => a + b, 0)} tone="amber" /><StatCard label="Accouchements" value={r.medical.deliveries} />
-    </div>
-    <div className="mb-5 grid gap-5 lg:grid-cols-3">
-      <Card><h3 className="mb-3 font-semibold">Consultations par médecin</h3><Bars rows={r.medical.byDoctor} /></Card>
-      <Card><h3 className="mb-3 font-semibold">Consultations par spécialité</h3><Bars rows={r.medical.bySpecialty} /></Card>
-      <Card><h3 className="mb-3 font-semibold">Rendez-vous</h3><Bars rows={Object.entries(r.medical.appointments).map(([k, v]) => ({ name: LABELS.APPT[k] ?? k, count: v }))} /></Card>
-    </div>
-    <div className="mb-5 grid gap-5 lg:grid-cols-2">
-      {r.lab && <Card><h3 className="mb-3 font-semibold">Laboratoire ({r.lab.tests} analyses)</h3><Bars rows={Object.entries(r.lab.byStatus).map(([k, v]) => ({ name: LABELS.LAB[k] ?? k, count: v }))} /></Card>}
-      <Card><h3 className="mb-3 font-semibold">Pharmacie ({r.pharmacy.lowStock} produit(s) en alerte)</h3><Bars rows={Object.entries(r.pharmacy.movements).map(([k, v]) => ({ name: LABELS.MV[k] ?? k, count: v.count }))} />
-        {r.pharmacy.sales.map((s) => <p key={s.currency} className="mt-2 text-sm">Ventes {s.currency} : <strong>{fmtMoney(s.total, s.currency)}</strong> ({s.count})</p>)}</Card>
-    </div>
-    {r.finance && <><h2 className="mb-3 text-lg font-semibold">Finance</h2><div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">{r.finance.flatMap((x) => [
-      <StatCard key={`r${x.currency}`} label={`Recettes ${x.currency}`} value={fmtMoney(x.revenue, x.currency)} tone="green" />, <StatCard key={`e${x.currency}`} label={`Dépenses ${x.currency}`} value={fmtMoney(x.expenses, x.currency)} tone="red" />,
-      <StatCard key={`i${x.currency}`} label={`Facturé ${x.currency} (${x.invoices})`} value={fmtMoney(x.invoiced, x.currency)} />, <StatCard key={`d${x.currency}`} label={`Dettes ouvertes ${x.currency}`} value={fmtMoney(x.debts, x.currency)} tone="amber" />])}</div></>}
-    {r.hr && <><h2 className="mb-3 text-lg font-semibold">Personnel</h2><Card><p className="mb-2 text-sm">Employés actifs : <strong>{r.hr.headcount.ACTIVE ?? 0}</strong></p>
-      <ul className="text-sm">{r.hr.items.map((i) => <li key={`${i.type}${i.currency}`}>{LABELS.PAY[i.type]} : {fmtMoney(i.total, i.currency)}</li>)}{r.hr.items.length === 0 && <li className="text-muted">Aucune opération de paie sur la période.</li>}</ul></Card></>}
+    <PageHeader title="Rapports" subtitle="Tableau de bord analytique calculé sur les données réelles de CMD Pro"
+      actions={<Link href={href(EXPORT)} className={buttonClass()}><FileDown className="size-4" />Générer et exporter</Link>} />
+    {vue !== EXPORT && <form action="/rapports" method="get" className="glass mb-4 grid gap-3 rounded-2xl p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.4fr_auto] lg:items-end">
+      <input type="hidden" name="vue" value={vue} />
+      <label className="block"><span className="mb-1 block text-sm">Du</span><input type="date" name="du" defaultValue={p.du} className="field" /></label>
+      <label className="block"><span className="mb-1 block text-sm">Au</span><input type="date" name="au" defaultValue={p.au} className="field" /></label>
+      <label className="block"><span className="mb-1 block text-sm">Département</span><select name="service" defaultValue={p.departmentId ?? ""} className="field"><option value="">Tous les départements</option>{deps.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+      <button className={buttonClass("secondary")}>Appliquer</button>
+      <div className="flex flex-wrap items-center gap-2 text-xs sm:col-span-2 lg:col-span-4">
+        <span className="text-muted">Période rapide :</span>
+        {presets.map((x) => <Link key={x.label} href={`/rapports?${hubQuery({ du: x.du, au: x.au, departmentId: p.departmentId }, { vue })}`} className={`rounded-full border px-3 py-1 ${x.du === p.du && x.au === p.au ? "border-white/40 bg-white/15" : "border-white/15 hover:bg-white/8"}`}>{x.label}</Link>)}
+        <span className="ml-auto flex items-center gap-1 text-muted"><Info className="size-3.5" aria-hidden />Comparaison avec {periodLabel({ ...p.f, ...P }).toLowerCase()}</span>
+      </div>
+    </form>}
+    <nav aria-label="Catégories de rapports" className="scroll-area -mx-1 mb-5 flex gap-1 px-1 pb-1">
+      {tabs.map((t) => <Link key={t.key} href={href(t.key)} aria-current={vue === t.key ? "page" : undefined} className={`shrink-0 rounded-xl border px-4 py-2 text-sm font-medium transition ${vue === t.key ? "border-white/40 bg-white/15 text-white" : "border-transparent text-ink/80 hover:bg-white/8"}`}>{t.label}</Link>)}
+      <Link href={href(EXPORT)} aria-current={vue === EXPORT ? "page" : undefined} className={`shrink-0 rounded-xl border px-4 py-2 text-sm font-semibold transition ${vue === EXPORT ? "border-brand-300/70 bg-brand-500/25 text-white" : "border-brand-300/40 text-brand-100 hover:bg-brand-500/15"}`}>Générer et exporter</Link>
+    </nav>
+    {body}
   </>);
 }

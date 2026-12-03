@@ -30,19 +30,21 @@ test("Tableaux de bord et rapports", async (t) => {
     await d.waitForURL(/du=2026-01-01/);
     await d.getByText(/vs période précédente|nouveau sur la période|= période précédente/).first().waitFor();
     assert.deepEqual(await axeViolations(d), []);
-    const fin = await d.request.get(`${BASE}/rapports/fichier?type=financier&format=pdf&du=2026-01-01`);
+    const fin = await d.request.get(`${BASE}/rapports/pdf?cat=finances&du=2026-01-01`);
     assert.equal(fin.status(), 200); assert.equal(fin.headers()["content-type"], "application/pdf");
-    const pdf = await d.request.get(`${BASE}/rapports/fichier?type=occupation&format=pdf`);
+    const pdf = await d.request.get(`${BASE}/rapports/pdf?cat=general&cat=finances&cat=hospitalisation&cat=personnel`);
     assert.equal(pdf.status(), 200); assert.equal(pdf.headers()["content-type"], "application/pdf");
   });
   await t.test("le laboratoire : son tableau et ses seuls rapports", async () => {
     const l = await openAs(browser, errors, labm.username);
     await l.getByRole("region", { name: "Laboratoire" }).getByText("Analyses en attente").waitFor();
     assert.equal(await l.getByRole("region", { name: "Grande caisse et comptabilité" }).count(), 0);
-    await l.goto(`${BASE}/rapports/fichiers`);
-    await l.getByRole("heading", { name: /Rapport de laboratoire/ }).waitFor();
-    assert.equal(await l.getByRole("heading", { name: /Rapport financier/ }).count(), 0);
-    const denied = await l.request.get(`${BASE}/rapports/fichier?type=financier&format=pdf`);
+    await l.goto(`${BASE}/rapports`);
+    const tabs = l.getByRole("navigation", { name: "Catégories de rapports" });
+    await tabs.getByRole("link", { name: "Laboratoire et banque de sang" }).waitFor();
+    assert.equal(await tabs.getByRole("link", { name: "Finances" }).count(), 0);
+    await l.getByRole("heading", { name: "Rapport du laboratoire" }).waitFor();
+    const denied = await l.request.get(`${BASE}/rapports/pdf?cat=finances`);
     assert.equal(denied.status(), 403);
     assert.deepEqual(await axeViolations(l), []);
   });

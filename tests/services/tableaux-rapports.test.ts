@@ -12,6 +12,7 @@ import * as billing from "../../src/server/services/billing";
 import * as cash from "../../src/server/services/cash";
 import { roleDashboard, directorDashboard } from "../../src/server/services/dashboard";
 import { reportPdf, reportsFor, runReport } from "../../src/server/services/report-catalog";
+import { buildSections, categoriesFor, hubPdf, buckets } from "../../src/server/services/report-hub";
 import { actorWithRole, freshSeed } from "../helpers";
 
 type A = Awaited<ReturnType<typeof actorWithRole>>;
@@ -90,4 +91,27 @@ test("cahier d'un patient : filtré selon le rôle (la caisse ne voit pas le dia
   const forCash = await runReport(main.actor, "cahier-patient", { from: new Date(Date.now() - 86400e3), to, patientId }).catch((e) => e);
   assert.ok(forDoc.tables[0].rows.some((r) => /Paludisme simple/.test(r[2])));
   if (!(forCash instanceof Error)) assert.ok(!forCash.tables[0].rows.some((r: string[]) => /Paludisme/.test(r[2])), "pas d'entrée médicale pour la caisse");
+});
+
+test("module Rapports : catégories selon le rôle, chiffres réels, un seul PDF consolidé", async () => {
+  const keys = (a: A) => categoriesFor(a.actor).map((c) => c.key);
+  assert.deepEqual(keys(labr).filter((k) => k !== "cahier").sort(), ["laboratoire"].sort().concat(keys(labr).includes("general") ? ["general"] : []).sort());
+  assert.ok(!keys(labr).includes("finances") && !keys(recep).includes("finances"), "pas de finances hors service financier");
+  assert.ok(keys(dg).includes("finances") && keys(dg).includes("personnel") && keys(dg).includes("departements"));
+  await assert.rejects(buildSections(labr.actor, ["finances"], { from, to }), ForbiddenError);
+  const all = keys(dg).filter((k) => k !== "cahier");
+  const { sections } = await buildSections(dg.actor, all, { from, to });
+  assert.equal(sections.length, all.length);
+  const fin = sections.find((s) => s.key === "finances")!;
+  assert.equal(fin.kpis.find((k) => k.label.startsWith("Recettes"))!.value, "10,00 $");
+  const act = sections.find((s) => s.key === "activite")!;
+  assert.equal(act.kpis.find((k) => k.label === "Consultations")!.value, "1");
+  const rh = sections.find((s) => s.key === "personnel")!;
+  assert.ok(rh.notes.some((n) => /pointage/.test(n)), "le pointage absent est signalé, pas inventé");
+  const { pdf } = await hubPdf(dg.actor, all, { from, to });
+  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+  assert.ok(await db.document.findFirst({ where: { type: "REPORT", title: { startsWith: "Rapport consolidé" } } }));
+  const { pdf: one } = await hubPdf(dg.actor, ["cahier"], { from, to, patientId });
+  assert.equal(one.subarray(0, 4).toString(), "%PDF");
+  assert.equal(buckets(from, to).length, 31);
 });
