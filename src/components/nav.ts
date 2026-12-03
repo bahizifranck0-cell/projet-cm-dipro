@@ -1,4 +1,5 @@
 import { categoriesFor } from "@/server/services/report-hub";
+import { foldersFor } from "@/server/services/documents";
 import type { Actor } from "@/server/auth/actor";
 import { can } from "@/server/auth/actor";
 
@@ -28,7 +29,6 @@ export function navFor(actor: Actor, counts: Record<string, number> = {}): NavIt
     { href: "/finance", label: "Finance", icon: "Landmark", section: "main", show: can(actor, "finance", "view") },
     { href: "/tarifs", label: "Tarifs", icon: "Tags", section: "main", show: can(actor, "billing", "view") },
     { href: "/rendez-vous", label: "Rendez-vous", icon: "CalendarDays", section: "main", show: can(actor, "appointments", "view") },
-    { href: "/documents", label: "Documents", icon: "Files", section: "main", show: can(actor, "documents", "view") },
     { href: "/rapports", label: "Rapports", icon: "BarChart3", section: "main", show: categoriesFor(actor).some((c) => c.key !== "cahier") },
     { href: "/personnel", label: "Personnel", icon: "IdCard", section: "main", show: can(actor, "hr", "view") },
   ];
@@ -68,6 +68,7 @@ export function settingsFor(actor: Actor): SettingsGroup[] {
       ...S(can(actor, "audit", "view"), { href: "/parametres/journal", label: "Journal d'audit", icon: "ScrollText", description: "La trace de toutes les opérations importantes : qui a fait quoi, et quand. Ce journal ne peut être ni modifié ni effacé." }),
     ] },
     { title: "Outils", items: [
+      ...S(foldersFor(actor).length > 0, { href: "/parametres/documents", label: "Documents", icon: "Files", description: "La bibliothèque centrale : tous les reçus, factures, ordonnances, résultats, rapports et pièces importées, rangés par nature et retrouvables par département, auteur ou période." }),
       ...S(actor.isSuperAdmin && process.env.CMDPRO_DEMO === "1", { href: "/parametres/demo", label: "Démonstration", icon: "RotateCcw", description: "Remettre les données fictives de démonstration dans leur état d'origine, avant ou après une présentation." }),
       ...S(actor.isSuperAdmin, { href: "/parametres/guide-visuel", label: "Guide visuel", icon: "Palette", description: "Pour les développeurs : la charte graphique de CMD Pro (couleurs, boutons, champs). N'a aucun effet sur les données." }),
     ] },

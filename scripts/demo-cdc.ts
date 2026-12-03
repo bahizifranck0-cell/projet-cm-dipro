@@ -31,10 +31,13 @@ import * as hr from "../src/server/services/hr";
 import * as co from "../src/server/services/companies";
 import * as bb from "../src/server/services/blood-bank";
 import * as appts from "../src/server/services/appointments";
+import * as hub from "../src/server/services/report-hub";
+import * as docs from "../src/server/services/documents";
+import { createPdf, paragraph } from "../src/server/pdf";
 
 const RealDate = globalThis.Date;
 const NOW = new Date().getTime(); // heure réelle au lancement : toutes les dates simulées s'y rapportent
-const MARK = "demo.cdc13.v2", LOCK = "demo.cdc13.verrou";
+const MARK = "demo.cdc13.v3", LOCK = "demo.cdc13.verrou";
 const DAYS = 90;
 
 // Générateur pseudo-aléatoire déterministe : la même démo à chaque construction.
@@ -416,6 +419,21 @@ async function generate(log: (m: string) => void) {
     await appts.createAppointment(A[doctor[s]], { patientId: pids[i], doctorId: emp[doctor[s]], specialtyId: specs[s].id, scheduledAt: `${iso(new Date(NOW + (j + 1) * 86400e3))}T${String(8 + j).padStart(2, "0")}:30`, reason: "Contrôle" }).catch(() => undefined);
   }
   void visits;
+  // ── Bibliothèque documentaire : rapports archivés et pièces déposées à la main (exemples fictifs) ──
+  setDemoClock(dayAt(0, 9, 30));
+  const now = new Date(), month = new Date(now.getTime() - 30 * 86400e3);
+  await hub.hubPdf(dg, ["general", "finances", "activite"], { from: month, to: now });
+  await hub.hubPdf(dg, ["personnel"], { from: month, to: now });
+  const piece = (title: string, lines: string[]) => createPdf({ title, reference: "PIÈCE DÉPOSÉE", date: new Date(), demo: true }, (doc) => lines.forEach((l) => paragraph(doc, l)));
+  for (const [actor, folder, title, lines, emp] of [
+    [rh, "rh.contrats", "Contrat de travail — exemple fictif", ["Contrat à durée indéterminée (exemple de démonstration).", "Fonction : infirmier(ère). Lieu de travail : Goma."], true],
+    [rh, "rh.administratifs", "Note de service — horaires de garde", ["Les gardes de nuit commencent à 19 h et se terminent à 7 h.", "Document de démonstration."], false],
+    [caisse, "finances.justificatifs", "Bordereau de dépôt bancaire (fictif)", ["Dépôt de la recette de la semaine à la banque.", "Document de démonstration."], false],
+    [admin, "autres.commerciaux", "Convention de partenariat (fictive)", ["Projet de convention avec une entreprise de la place.", "Document de démonstration."], false],
+  ] as const) {
+    const e = emp ? await db.employee.findFirst({ where: { position: { contains: "nfirm" } }, select: { id: true } }) : null;
+    await docs.importDocument(actor, { data: await piece(title, [...lines]), fileName: `${title}.pdf`, title, folder, employeeId: e?.id ?? null });
+  }
   log(`· ${pids.filter(Boolean).length} patients, ${await db.visit.count()} passages, ${await db.admission.count()} hospitalisations, ${await db.payment.count()} paiements`);
 }
 

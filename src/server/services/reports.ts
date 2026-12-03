@@ -96,7 +96,7 @@ export async function exportReportPdf(actor: Actor, f: ReportFilter) {
     if (r.hr) { section(doc, "Personnel"); table(doc, ["Indicateur", "Valeur"], [345, 150], [["Employés actifs", String(r.hr.headcount.ACTIVE ?? 0)], ...r.hr.items.map((i) => [`${PAY[i.type]} (${i.currency})`, fmtMoney(i.total, i.currency)])], ["left", "right"]); }
     paragraph(doc, "Statistiques calculées à partir des données enregistrées dans CMD Pro sur la période.");
   });
-  const d = await storeDocument({ type: "REPORT", title: `Rapport d'activité ${day(f.from)} – ${day(new Date(f.to.getTime() - 1))}`, pdf, number, createdById: actor.userId });
+  const d = await storeDocument({ type: "REPORT", folder: "rapports.activites", title: `Rapport d'activité ${day(f.from)} – ${day(new Date(f.to.getTime() - 1))}`, pdf, number, createdById: actor.userId });
   await audit(actor, { action: "EXPORT", module: "reports", entityType: "Document", entityId: d.id });
   return { doc: d, pdf };
 }

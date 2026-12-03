@@ -3,6 +3,7 @@
 // les graphiques (courbes, histogrammes comparatifs, camemberts) et des tableaux détaillés.
 // Toutes les valeurs sont calculées à partir des tables de CMD Pro : rien n'est inventé ; ce qui n'existe pas
 // dans le système (par ex. le pointage des présences) est signalé comme tel.
+import { reportFolder } from "./document-folders";
 import { Prisma, type CashRegister, type Currency } from "@prisma/client";
 import { db } from "../db";
 import { can, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
@@ -449,7 +450,7 @@ export async function hubPdf(actor: Actor, keys: string[], f: HubFilter) {
       for (const n of s.notes) paragraph(doc, `Note : ${n}`);
     });
   });
-  const d = await storeDocument({ type: "REPORT", title: `${title} — ${periodLabel(f)}`.slice(0, 200), pdf, number, createdById: actor.userId, patientId: f.patientId ?? null });
+  const d = await storeDocument({ type: "REPORT", folder: reportFolder(keys), departmentId: f.departmentId ?? null, title: `${title} — ${periodLabel(f)}`.slice(0, 200), pdf, number, createdById: actor.userId, patientId: f.patientId ?? null });
   await audit(actor, { action: "EXPORT", module: "reports", entityType: "Document", entityId: d.id, details: { categories: keys, departmentId: f.departmentId ?? null, format: "pdf" } });
   return { pdf, number };
 }

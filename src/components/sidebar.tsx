@@ -8,7 +8,7 @@ import type { NavItem } from "./nav";
 const ICONS = { LayoutDashboard, Baby, Banknote, BarChart3, Bell, Files, BedDouble, FlaskConical, HandCoins, Landmark, Pill, Tags, CalendarDays, HeartPulse, Stethoscope, ConciergeBell, Contact, Settings, IdCard, Users, ShieldCheck, Building2, ScrollText, Palette } as const;
 const iconOf = (n: string) => ICONS[n as keyof typeof ICONS] ?? LayoutDashboard;
 
-type Props = { items: NavItem[]; user: { name: string; role: string; avatar: React.ReactNode; employeeId?: string | null }; logo: React.ReactNode; logoutAction: () => Promise<void>; bell?: React.ReactNode };
+type Props = { items: NavItem[]; user: { name: string; role: string; avatar: React.ReactNode; employeeId?: string | null }; logo: React.ReactNode; logoutAction: () => Promise<void>; bell?: React.ReactNode; documents?: boolean };
 
 function Badge({ n, dot }: { n?: number; dot?: boolean }) {
   if (!n) return null;
@@ -16,7 +16,7 @@ function Badge({ n, dot }: { n?: number; dot?: boolean }) {
   return <span className="ml-auto min-w-6 rounded-full bg-[#c4213a] px-1.5 text-center text-xs font-semibold text-white" aria-label={`${n} élément(s) à traiter`}>{n > 99 ? "99+" : n}</span>;
 }
 
-export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
+export function Sidebar({ items, user, logo, logoutAction, bell, documents }: Props) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false); // ordinateur : barre repliée
   const [drawer, setDrawer] = useState(false);       // téléphone / tablette : menu complet ouvert
@@ -57,7 +57,8 @@ export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
   };
   const main = filtered;
   const bottom = items.slice(0, 3);
-  const settingsOn = active("/parametres") || path.startsWith("/utilisateurs") || path.startsWith("/compte") || (!!user.employeeId && path === `/personnel/${user.employeeId}`);
+  const docsOn = active("/parametres/documents");
+  const settingsOn = !docsOn && active("/parametres") || path.startsWith("/utilisateurs") || path.startsWith("/compte") || (!!user.employeeId && path === `/personnel/${user.employeeId}`);
 
   return (
     <>
@@ -128,11 +129,16 @@ export function Sidebar({ items, user, logo, logoutAction, bell }: Props) {
               <p className="truncate text-xs text-muted">{user.role}</p>
             </div>
           </div>
-          {/* Un seul bouton : mon dossier, mot de passe et tous les modules d'administration sont dans « Paramètres » */}
+          {/* Paramètres : mon dossier, mot de passe et modules d'administration ; Documents : la bibliothèque centrale */}
           <Link href="/parametres" title="Paramètres" aria-current={settingsOn ? "page" : undefined}
             className={`flex min-h-11 items-center gap-3 rounded-xl border px-3 text-sm font-medium ${settingsOn ? "border-white/40 bg-white/15 text-white" : "border-transparent text-ink/85 hover:bg-white/8"}`}>
             <Settings className="size-5 shrink-0" aria-hidden /><span className={compactCls}>Paramètres</span>
           </Link>
+          {/* Bibliothèque documentaire centrale : sous le profil, hors des modules opérationnels */}
+          {documents && <Link href="/parametres/documents" title="Documents" aria-current={docsOn ? "page" : undefined}
+            className={`flex min-h-11 items-center gap-3 rounded-xl border px-3 text-sm font-medium ${docsOn ? "border-white/40 bg-white/15 text-white" : "border-transparent text-ink/85 hover:bg-white/8"}`}>
+            <Files className="size-5 shrink-0" aria-hidden /><span className={compactCls}>Documents</span>
+          </Link>}
           <form action={logoutAction}>
             <button className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-[#ffd0d5] hover:bg-danger/15" title="Se déconnecter">
               <LogOut className="size-5 shrink-0" aria-hidden /><span className={compactCls}>Se déconnecter</span>

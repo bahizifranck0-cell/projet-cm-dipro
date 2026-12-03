@@ -25,6 +25,7 @@ Technologies : Next.js 16 (écrans + serveur), React 19, PostgreSQL 16, Prisma 6
 | Entreprises | Conventions, bons, relevé mensuel PDF facturé à l'entreprise, paiements à la grande caisse, créances |
 | Tableaux de bord | Un par service + **tableau du directeur** (période, service, comparaison, alertes, décisions, évolution sur 12 mois) |
 | Rapports | **Un seul module** : tableau de bord analytique par catégorie (vue générale, finances, caisses, activité, rendez-vous, laboratoire, pharmacie, hospitalisation, RH, départements, entreprises), filtres période et département, comparaison avec la période précédente, courbes, histogrammes et anneaux sur les données réelles ; une zone unique **Générer et exporter** qui produit **un PDF A4 consolidé** (logo, indicateurs, graphiques, tableaux, pagination). Chaque rôle ne voit que les catégories de son service |
+| Documents | **Bibliothèque centrale** (Paramètres → Documents, sous le profil) : chaque PDF généré est stocké une seule fois et **classé automatiquement selon sa nature** (Reçus de paiement, Factures, Ordonnances, Résultats de laboratoire, Rapports…) ; filtres département, auteur, période ; recherche ; dépôt manuel (format vérifié, doublons détectés) ; archivage ; les documents officiels ne sont jamais supprimés |
 | Synchronisation | Chaque écriture alimente la file `SyncOutbox` dans la même transaction (préparation du serveur local ↔ en ligne) |
 
 Rien n'est supprimé : paiements, mouvements de caisse et de stock, cahier, constantes, compléments sont **inaltérables**
@@ -124,7 +125,7 @@ npm run backup                  # sauvegarde (à planifier chaque nuit, ex. cron
 
 ```bash
 npm run typecheck
-npm test            # règles métier et droits : 131 tests, chaque fichier sur une base *_test vierge
+npm test            # règles métier et droits : 138 tests, chaque fichier sur une base *_test vierge
 npm run test:db     # protections de la base (inaltérabilité, contraintes)
 npm run test:e2e    # parcours complets dans un vrai navigateur (ordinateur, tablette, téléphone, accessibilité)
 ```

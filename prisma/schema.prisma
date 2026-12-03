@@ -244,6 +244,7 @@ model Department {
   expenses          Expense[]
   ledgerEntries     LedgerEntry[]
   stockMovements    StockMovement[]
+  documents         Document[]
   visitsOriented    Visit[]
   referralsReceived Referral[]
   labRequests       LabRequest[]
@@ -1992,9 +1993,21 @@ model Document {
   createdById      String
   createdAt        DateTime     @default(now())
 
-  patient  Patient?  @relation(fields: [patientId], references: [id])
-  employee Employee? @relation(fields: [employeeId], references: [id])
-  payslip  Payslip?
+  // Bibliothèque documentaire : classement par nature (dossier.sous-dossier, voir document-folders.ts),
+  // département d'origine (filtre), statut (actif / archivé / corbeille), origine (généré par un module ou importé).
+  folder       String         @default("autres.non-classes")
+  departmentId String?
+  status       DocumentStatus @default(ACTIVE)
+  source       String         @default("generated") // "generated" ou "imported"
+  originalName String?
+  description  String?
+  updatedById  String?
+  archivedAt   DateTime?
+
+  patient    Patient?    @relation(fields: [patientId], references: [id])
+  employee   Employee?   @relation(fields: [employeeId], references: [id])
+  department Department? @relation(fields: [departmentId], references: [id])
+  payslip    Payslip?
 
   // Traçabilité et synchronisation (cahier des charges §4, §12)
   updatedAt DateTime @default(now()) @updatedAt
@@ -2002,6 +2015,14 @@ model Document {
 
   @@index([patientId, type])
   @@index([entityType, entityId])
+  @@index([folder, status, createdAt])
+  @@index([sha256])
+}
+
+enum DocumentStatus {
+  ACTIVE
+  ARCHIVED
+  TRASHED
 }
 
 // Fichiers privés stockés en base (hébergement cloud sans disque permanent : STORAGE_DRIVER=database)

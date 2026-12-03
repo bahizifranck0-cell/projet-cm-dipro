@@ -25,7 +25,7 @@ export const MODULES = [
   { key: "credit", label: "Crédits patients", actions: ["view", "create", "validate"], hint: "Valider = décision du Directeur général" },
   { key: "finance", label: "Finance et comptabilité", actions: ["view", "create", "update", "validate", "export"] },
   { key: "hr", label: "Personnel / RH", actions: ["view", "create", "update", "delete", "validate", "export"] },
-  { key: "documents", label: "Documents", actions: ["view", "create", "export"] },
+  { key: "documents", label: "Documents", actions: ["view", "create", "update", "delete", "export"], hint: "Modifier = classer, déplacer, archiver ; Supprimer = corbeille des documents importés" },
   { key: "reports", label: "Rapports", actions: ["view", "export"] },
   { key: "audit", label: "Journal d'audit", actions: ["view", "export"] },
   { key: "settings", label: "Paramètres", actions: ["view", "update"] },

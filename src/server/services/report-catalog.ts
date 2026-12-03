@@ -1,6 +1,7 @@
 // Rapports du cahier des charges (§11) : PDF générés par le serveur (donc aussi hors ligne en production) avec en-tête,
 // période, date de génération et nom de l'auteur (export PDF uniquement, à la demande de l'hôpital).
 // Chaque rôle n'exporte que les rapports de son service ; le directeur les exporte tous.
+import { reportFolder } from "./document-folders";
 import { Prisma, type CashRegister, type Currency } from "@prisma/client";
 import { db } from "../db";
 import { can, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
@@ -218,7 +219,7 @@ export async function reportPdf(actor: Actor, key: string, p: Params) {
     }
     for (const n of r.notes ?? []) paragraph(doc, n);
   });
-  const d = await storeDocument({ type: "REPORT", title: `${r.title} — ${r.subtitle}`.slice(0, 200), pdf, number, createdById: actor.userId, patientId: p.patientId ?? null });
+  const d = await storeDocument({ type: "REPORT", folder: reportFolder([key]), title: `${r.title} — ${r.subtitle}`.slice(0, 200), pdf, number, createdById: actor.userId, patientId: p.patientId ?? null });
   await audit(actor, { action: "EXPORT", module: "reports", entityType: "Document", entityId: d.id, details: { report: key, format: "pdf" } });
   return { pdf, number };
 }

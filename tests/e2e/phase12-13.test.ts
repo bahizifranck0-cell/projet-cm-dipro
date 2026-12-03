@@ -132,13 +132,15 @@ test("Phase 12 — documents et rapports", async (t) => {
     assert.deepEqual(await axeViolations(g), []);
   });
   await t.test("module Documents : seulement les types autorisés", async () => {
-    await g.goto(`${BASE}/documents`);
+    await g.goto(`${BASE}/documents`); // ancien lien : mène à la bibliothèque dans Paramètres
+    await g.waitForURL(/\/parametres\/documents/);
+    await g.goto(`${BASE}/parametres/documents?dossier=rapports.activites`);
     await g.getByText(/Rapport d'activité/).first().waitFor();
-    assert.equal(await g.locator("select[name=type] option", { hasText: "Bulletin de paie" }).count(), 1, "le DG a « Personnel — Voir » dans la proposition par défaut");
+    assert.equal(await g.getByRole("navigation", { name: "Dossiers" }).getByRole("link", { name: /Bulletins de paie/ }).count(), 1, "le DG a « Personnel — Voir » dans la proposition par défaut");
     const l = await openAs(browser, errors, labm.username);
-    await l.goto(`${BASE}/documents`);
-    assert.equal(await l.locator("select[name=type] option", { hasText: "Bulletin de paie" }).count(), 0, "pas de bulletins sans droit RH");
-    await l.getByRole("heading", { name: "Documents" }).waitFor();
+    await l.goto(`${BASE}/parametres/documents`);
+    assert.equal(await l.getByRole("navigation", { name: "Dossiers" }).getByRole("link", { name: /Bulletins de paie/ }).count(), 0, "pas de bulletins sans droit RH");
+    await l.getByRole("heading", { name: "Documents", exact: true }).waitFor();
   });
   await t.test("aucune erreur dans la console", () => assert.deepEqual(errors, []));
 });

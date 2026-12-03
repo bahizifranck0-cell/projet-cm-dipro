@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { Baby, Building2, HeartPulse, IdCard, KeyRound, Palette, RotateCcw, ScrollText, Settings, ShieldCheck, Users } from "lucide-react";
+import { Baby, Building2, Files, HeartPulse, IdCard, KeyRound, Palette, RotateCcw, ScrollText, Settings, ShieldCheck, Users } from "lucide-react";
 import { requireActor } from "@/server/auth/current";
 import { settingsFor } from "@/components/nav";
 import { PageHeader } from "@/components/ui/card";
 
 // Un seul point d'entrée pour le compte personnel et les modules d'administration (chacun expliqué en une phrase).
 export const metadata = { title: "Paramètres" };
-const ICONS = { Baby, Building2, HeartPulse, IdCard, KeyRound, Palette, RotateCcw, ScrollText, Settings, ShieldCheck, Users } as const;
+const ICONS = { Baby, Building2, Files, HeartPulse, IdCard, KeyRound, Palette, RotateCcw, ScrollText, Settings, ShieldCheck, Users } as const;
 
 export default async function Page() {
   const actor = await requireActor();

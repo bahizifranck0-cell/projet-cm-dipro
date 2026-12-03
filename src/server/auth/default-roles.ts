@@ -10,13 +10,13 @@ export const DEFAULT_ROLES: { code: string; name: string; description: string; g
     code: "DIRECTEUR_GENERAL", name: "Directeur général",
     description: "Autorité opérationnelle : rapports, suivi, approbation des dépenses et des sorties sans paiement.",
     // §6 : le Directeur général lit tous les modules (dont le cahier complet du patient)
-    grants: { dashboard: ["view"], reports: ["view", "export"], credit: ["view", "validate"], expenses: ["view", "validate"], finance: ["view"], billing: ["view"], cash: ["view"], hr: ["view"], audit: ["view"], documents: ["view"],
+    grants: { dashboard: ["view"], reports: ["view", "export"], credit: ["view", "validate"], expenses: ["view", "validate"], finance: ["view"], billing: ["view"], cash: ["view"], hr: ["view"], audit: ["view"], documents: ["view", "update"],
       patients: ["view"], reception: ["view"], appointments: ["view"], consultations: ["view"], laboratory: ["view"], pharmacy: ["view"], hospitalization: ["view"] },
   },
   {
     code: "ADMINISTRATION", name: "Administration",
     description: "Gestion administrative et du personnel.",
-    grants: { dashboard: ["view"], hr: ["view", "create", "update"], documents: ["view", "create", "export"], reports: ["view"], settings: ["view"] },
+    grants: { dashboard: ["view"], hr: ["view", "create", "update"], documents: ["view", "create", "update", "export"], reports: ["view"], settings: ["view"] },
   },
   {
     code: "FINANCE", name: "Finance / comptabilité",
@@ -80,5 +80,10 @@ export const ROLE_UPGRADES: { key: string; grants: Record<string, Grant> }[] = [
     FINANCE: { expenses: ["view", "create"], cash: ["create", "update"] },
     CAISSIER: { expenses: ["view", "create"], cash: ["update"], finance: ["view"] },
     RESP_PHARMACIE: { cash: ["view", "create"], billing: ["view"] },
+  } },
+  // Bibliothèque documentaire : classer, déplacer et archiver (Direction et Administration).
+  { key: "bibliotheque-documents-v1", grants: {
+    DIRECTEUR_GENERAL: { documents: ["view", "update"] },
+    ADMINISTRATION: { documents: ["update"] },
   } },
 ];
