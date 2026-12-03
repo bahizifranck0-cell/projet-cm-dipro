@@ -27,7 +27,6 @@ export function navFor(actor: Actor, counts: Record<string, number> = {}): NavIt
     { href: "/credits", label: "Crédits et dettes", icon: "HandCoins", section: "main", show: can(actor, "credit", "view") },
     { href: "/entreprises", label: "Entreprises sous convention", short: "Entreprises", icon: "Building2", section: "main", show: can(actor, "billing", "view") || can(actor, "finance", "view") },
     { href: "/finance", label: "Finance", icon: "Landmark", section: "main", show: can(actor, "finance", "view") },
-    { href: "/tarifs", label: "Tarifs", icon: "Tags", section: "main", show: can(actor, "billing", "view") },
     { href: "/rendez-vous", label: "Rendez-vous", icon: "CalendarDays", section: "main", show: can(actor, "appointments", "view") },
     { href: "/rapports", label: "Rapports", icon: "BarChart3", section: "main", show: categoriesFor(actor).some((c) => c.key !== "cahier") },
     { href: "/personnel", label: "Personnel", icon: "IdCard", section: "main", show: can(actor, "hr", "view") },
@@ -60,6 +59,7 @@ export function settingsFor(actor: Actor): SettingsGroup[] {
       ...S(can(actor, "settings", "view"), { href: "/parametres/general", label: "Paramètres généraux", icon: "Settings", description: "Réglages valables pour tout l'hôpital, par exemple la forme du numéro de dossier donné à chaque nouveau patient." }),
       ...S(can(actor, "settings", "view"), { href: "/parametres/departements", label: "Départements", icon: "Building2", description: "Les services de l'hôpital (laboratoire, pharmacie, pédiatrie…). Chaque employé, chambre et dépense est rattaché à un département." }),
       ...S(can(actor, "settings", "view"), { href: "/parametres/specialites", label: "Spécialités médicales", icon: "HeartPulse", description: "Médecine générale, pédiatrie, gynécologie… : quels médecins exercent quelle spécialité, son tarif de consultation et, si besoin, la fiche de consultation propre à la spécialité." }),
+      ...S(can(actor, "billing", "view"), { href: "/parametres/tarifs", label: "Tarifs", icon: "Tags", description: "Les prix des services de l'hôpital (consultations, examens, analyses, séjours, prestations) en dollars ou en francs congolais, appliqués automatiquement à la facturation." }),
       ...S(can(actor, "settings", "view"), { href: "/parametres/formulaires", label: "Formulaires de maternité", icon: "Baby", description: "Les fiches que les sages-femmes remplissent pendant un séjour en maternité (suivi prénatal, accouchement, nouveau-né, suivi postnatal) : vous choisissez quelles questions chaque fiche contient." }),
     ] },
     { title: "Accès et sécurité", items: [

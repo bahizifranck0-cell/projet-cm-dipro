@@ -42,18 +42,62 @@ export function convert(amount: Prisma.Decimal, from: Currency, to: Currency, ra
 }
 
 // ── Catalogue tarifaire officiel ──
-const tariffInput = z.object({ code: req("Le code", 30), name: req("Le libellé", 120), category: z.enum(["CONSULTATION", "EXAM", "LAB", "HOSPITALIZATION", "MEDICAL_SERVICE", "OTHER"]), price: money, currency: z.enum(["USD", "CDF"]), unit: opt(20), specialtyId: opt(40), departmentId: opt(40) });
-export async function listTariffs() { return db.tariffItem.findMany({ orderBy: [{ active: "desc" }, { category: "asc" }, { name: "asc" }], include: { specialty: true, department: true } }); }
+// Saisie réduite à : libellé, catégorie, spécialité, prix (montant + devise). Le code interne (référence technique,
+// ex. « TRANSFUSION ») et l'unité restent en base pour ne pas toucher aux données ni aux factures existantes.
+export const TARIFF_CATEGORY: Record<string, string> = { CONSULTATION: "Consultation", EXAM: "Examen", LAB: "Analyse de laboratoire", HOSPITALIZATION: "Hospitalisation", MEDICAL_SERVICE: "Prestation médicale", OTHER: "Autre" };
+const CODE_PREFIX: Record<string, string> = { CONSULTATION: "CONS", EXAM: "EXAM", LAB: "LAB", HOSPITALIZATION: "HOSP", MEDICAL_SERVICE: "PREST", OTHER: "DIV" };
+const tariffInput = z.object({
+  name: req("Le libellé", 120),
+  category: z.enum(["CONSULTATION", "EXAM", "LAB", "HOSPITALIZATION", "MEDICAL_SERVICE", "OTHER"], { message: "Choisissez une catégorie." }),
+  price: money.refine((v) => v.gte(0), "Le prix ne peut pas être négatif."),
+  currency: z.enum(["USD", "CDF"], { message: "Choisissez la devise : USD ou CDF." }),
+  specialtyId: opt(40), departmentId: opt(40),
+  code: opt(30), unit: opt(20), // compatibilité (scripts, imports) : jamais demandés à l'écran
+});
+export async function listTariffs(f: { q?: string; category?: string; retired?: boolean } = {}) {
+  const q = f.q?.trim();
+  return db.tariffItem.findMany({
+    where: {
+      active: f.retired ? false : true,
+      ...(f.category && f.category in TARIFF_CATEGORY ? { category: f.category as never } : {}),
+      ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { specialty: { name: { contains: q, mode: "insensitive" } } }] } : {}),
+    },
+    orderBy: [{ category: "asc" }, { name: "asc" }],
+    include: { specialty: true, department: true, _count: { select: { charges: true, labTests: true } } },
+  });
+}
+export async function tariffCounts() {
+  const rows = await db.tariffItem.groupBy({ by: ["active"], _count: { _all: true } });
+  return { active: rows.find((r) => r.active)?._count._all ?? 0, retired: rows.find((r) => !r.active)?._count._all ?? 0 };
+}
 export async function saveTariff(actor: Actor, raw: unknown, id?: string) {
   assertCan(actor, "billing", id ? "update" : "create");
   const d = parse(tariffInput, raw);
-  const code = d.code.toUpperCase();
-  if (await db.tariffItem.findFirst({ where: { code, ...(id ? { id: { not: id } } : {}) } })) throw new ValidationError("Ce code existe déjà.", "code");
-  const data = { ...d, code, unit: d.unit ?? "acte", specialtyId: d.specialtyId ?? null, departmentId: d.departmentId ?? null };
   const before = id ? await db.tariffItem.findUnique({ where: { id } }) : null;
-  const t = id ? await db.tariffItem.update({ where: { id }, data }) : await db.tariffItem.create({ data });
-  await audit(actor, { action: id ? "UPDATE" : "CREATE", module: "billing", entityType: "TariffItem", entityId: t.id, details: { code, price: d.price.toString(), currency: d.currency, previous: before ? `${before.price} ${before.currency}` : null } });
+  if (id && !before) throw new ValidationError("Tarif introuvable.");
+  if (d.specialtyId && !(await db.specialty.findUnique({ where: { id: d.specialtyId } }))) throw new ValidationError("Spécialité introuvable.", "specialtyId");
+  const twin = await db.tariffItem.findFirst({ where: { active: true, category: d.category, specialtyId: d.specialtyId ?? null, name: { equals: d.name, mode: "insensitive" }, ...(id ? { id: { not: id } } : {}) } });
+  if (twin) throw new ValidationError("Ce tarif existe déjà (même libellé, catégorie et spécialité).", "name");
+  // Code interne : conservé à la modification, généré à la création (ou repris d'un script qui le fournit)
+  const code = d.code?.toUpperCase() ?? before?.code ?? `${CODE_PREFIX[d.category]}-${String(await nextNumber("TARIF")).padStart(4, "0")}`;
+  if (await db.tariffItem.findFirst({ where: { code, ...(id ? { id: { not: id } } : {}) } })) throw new ValidationError("Ce code interne existe déjà.", "name");
+  const data = { name: d.name, category: d.category, price: d.price, currency: d.currency, code, unit: d.unit ?? before?.unit ?? "acte", specialtyId: d.specialtyId ?? null, departmentId: d.departmentId ?? before?.departmentId ?? null };
+  const t = id ? await db.tariffItem.update({ where: { id }, data }) : await db.tariffItem.create({ data: { ...data, createdById: actor.userId } });
+  await audit(actor, { action: id ? "UPDATE" : "CREATE", module: "billing", entityType: "TariffItem", entityId: t.id, details: { name: d.name, price: d.price.toString(), currency: d.currency, previous: before ? `${before.name} : ${before.price} ${before.currency}` : null } });
   return t;
+}
+/**
+ * Suppression définitive : seulement pour un tarif jamais facturé ni lié à un examen du laboratoire.
+ * Sinon il est « retiré » (plus proposé), ce qui garde intactes les factures et l'historique.
+ */
+export async function deleteTariff(actor: Actor, id: string) {
+  assertCan(actor, "billing", "update");
+  const t = await db.tariffItem.findUnique({ where: { id }, include: { _count: { select: { charges: true, labTests: true } } } });
+  if (!t) throw new ValidationError("Tarif introuvable.");
+  if (t._count.charges || t._count.labTests)
+    throw new ValidationError(`« ${t.name} » a déjà servi (${t._count.charges} acte${t._count.charges > 1 ? "s" : ""} facturé${t._count.charges > 1 ? "s" : ""}${t._count.labTests ? `, ${t._count.labTests} examen${t._count.labTests > 1 ? "s" : ""} du laboratoire` : ""}) : il ne peut pas être supprimé. Retirez-le : il ne sera plus proposé et l'historique reste intact.`);
+  await db.tariffItem.delete({ where: { id } });
+  await audit(actor, { action: "DELETE", module: "billing", entityType: "TariffItem", entityId: id, details: { name: t.name, price: t.price.toString(), currency: t.currency, code: t.code } });
 }
 export async function setTariffActive(actor: Actor, id: string, active: boolean) {
   assertCan(actor, "billing", "update");

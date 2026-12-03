@@ -40,12 +40,15 @@ export async function cancelInvoiceAction(id: string, _: ActionState, fd: FormDa
 }
 export async function tariffAction(id: string | null, _: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
-    await billing.saveTariff(await actionActor(), { code: str(fd, "code"), name: str(fd, "name"), category: str(fd, "category"), price: str(fd, "price"), currency: str(fd, "currency"), unit: str(fd, "unit"), specialtyId: str(fd, "specialtyId"), departmentId: str(fd, "departmentId") }, id ?? undefined);
-    revalidatePath("/tarifs"); return id ? "Tarif modifié." : "Tarif ajouté.";
+    await billing.saveTariff(await actionActor(), { name: str(fd, "name"), category: str(fd, "category"), price: str(fd, "price"), currency: str(fd, "currency"), specialtyId: str(fd, "specialtyId") }, id ?? undefined);
+    revalidatePath("/parametres/tarifs"); return id ? "Tarif modifié." : "Tarif ajouté.";
   });
 }
 export async function tariffToggleAction(id: string, active: boolean, _: ActionState): Promise<ActionState> {
-  return runAction(async () => { await billing.setTariffActive(await actionActor(), id, active); revalidatePath("/tarifs"); return active ? "Tarif réactivé." : "Tarif retiré."; });
+  return runAction(async () => { await billing.setTariffActive(await actionActor(), id, active); revalidatePath("/parametres/tarifs"); return active ? "Tarif réactivé." : "Tarif retiré."; });
+}
+export async function tariffDeleteAction(id: string, _: ActionState): Promise<ActionState> {
+  return runAction(async () => { await billing.deleteTariff(await actionActor(), id); revalidatePath("/parametres/tarifs"); return "Tarif supprimé."; });
 }
 export async function rateAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => { await billing.setRate(await actionActor(), str(fd, "rate") ?? ""); revalidatePath("/finance/parametres"); return "Taux de change enregistré."; });

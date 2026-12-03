@@ -17,6 +17,7 @@ Technologies : Next.js 16 (écrans + serveur), React 19, PostgreSQL 16, Prisma 6
 | Patients et cahier | Dossier unique (anti-doublon), groupe sanguin, allergies, archivage (jamais de suppression), **cahier du patient** chronologique alimenté par tous les modules, filtré selon le rôle, exportable en PDF |
 | Réception | Arrivées, orientation, **consultation payée d'avance** à la petite caisse réception, **bon de prise en charge** d'une entreprise |
 | Médecins | Consultation, constantes, diagnostic, ordonnance (quantités, alerte d'allergie), analyses, hospitalisation, **complément signé** après clôture |
+| Tarifs | Dans **Paramètres → Tarifs** : libellé, catégorie, spécialité et prix (montant + devise USD $ ou CDF FC) ; liste par catégorie ; ajout, modification, retrait ; suppression des tarifs jamais facturés (les factures restent intactes) |
 | Rendez-vous | Parcours **Programmé → Confirmé → Arrivé → En attente → En consultation → Terminé** (+ Transféré, Annulé, Absent, Reporté). Le médecin qui crée le rendez-vous en est responsable ; organisation par **département et médecin** ; « Enregistrer l'arrivée » place le patient dans la file du médecin ; **réaffectation** motivée (médecin initial conservé, historique) ; chaque médecin ne voit que ses rendez-vous ; vues Mes rendez-vous, Patients arrivés, En attente, Consultations en cours, Consultations terminées, Historique ; fiche de suivi liée au dossier médical |
 | Laboratoire | Demandé → prélevé → résultat → validé ; **Normal / Anormal / Critique** (alerte immédiate au médecin) ; **banque de sang** (poches, compatibilité, transfusion au cahier) |
 | Pharmacie | File des ordonnances, **stock par lot** (péremption, prix d'achat et de vente), sortie par le lot qui périme en premier, alertes stock bas et péremption, encaissement à la petite caisse pharmacie |
@@ -126,7 +127,7 @@ npm run backup                  # sauvegarde (à planifier chaque nuit, ex. cron
 
 ```bash
 npm run typecheck
-npm test            # règles métier et droits : 143 tests, chaque fichier sur une base *_test vierge
+npm test            # règles métier et droits : 147 tests, chaque fichier sur une base *_test vierge
 npm run test:db     # protections de la base (inaltérabilité, contraintes)
 npm run test:e2e    # parcours complets dans un vrai navigateur (ordinateur, tablette, téléphone, accessibilité)
 ```

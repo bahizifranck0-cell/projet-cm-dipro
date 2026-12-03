@@ -27,7 +27,7 @@ test("tarifs : catalogue géré par les personnes autorisées", async () => {
   const t = await billing.saveTariff(admin.actor, { code: "c1", name: "Consultation", category: "CONSULTATION", price: "5", currency: "USD" });
   await billing.saveTariff(admin.actor, { code: "C1", name: "Consultation générale", category: "CONSULTATION", price: "6", currency: "USD" }, t.id);
   const log = await db.auditLog.findFirstOrThrow({ where: { entityId: t.id, action: "UPDATE" } });
-  assert.equal((log.details as { previous: string }).previous, "5 USD");
+  assert.equal((log.details as { previous: string }).previous, "Consultation : 5 USD", "ancien libellé et ancien prix tracés");
 });
 
 test("facture globale : USD + CDF convertis au taux du jour ; facture ≠ paiement", async () => {

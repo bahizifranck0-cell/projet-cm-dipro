@@ -69,7 +69,7 @@ Les 14 phases du cahier des charges ont été réalisées dans l'ordre. Chaque p
 Rien de ce qui suit n'a été inventé. Ces éléments sont configurables dans le logiciel et attendent les informations de l'hôpital :
 
 1. Spécialités, médecins et départements (Paramètres).
-2. **Tarifs** de toutes les prestations (Tarifs) et prix des produits (Pharmacie).
+2. **Tarifs** de toutes les prestations (Paramètres → Tarifs : libellé, catégorie, spécialité, prix en USD ou CDF) et prix des produits (Pharmacie).
 3. Catalogue officiel des analyses et valeurs de référence (Laboratoire → Catalogue).
 4. Chambres et lits (Hospitalisation → Chambres et lits).
 5. Formulaires médicaux par spécialité et fiches de maternité : à **valider par les médecins et sages-femmes**.

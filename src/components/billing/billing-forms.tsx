@@ -88,25 +88,6 @@ export function CancelInvoice({ id }: { id: string }) {
 }
 
 type Opt = { id: string; name: string };
-const CATS = { CONSULTATION: "Consultation", EXAM: "Examen", LAB: "Analyse", HOSPITALIZATION: "Hospitalisation", MEDICAL_SERVICE: "Prestation médicale", OTHER: "Autre" };
-export function TariffForm({ t, specialties }: { t?: { id: string; code: string; name: string; category: string; price: string; currency: string; unit: string; specialtyId: string | null }; specialties: Opt[] }) {
-  const [state, action] = useActionToast(A.tariffAction.bind(null, t?.id ?? null));
-  return (<form action={action} key={!t && state?.ok ? String(Math.random()) : t?.id ?? "new"} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-7 lg:items-end">
-    <Field label="Code *" name="code" state={state}><Input name="code" required defaultValue={t?.code} state={state} /></Field>
-    <div className="lg:col-span-2"><Field label="Libellé *" name="name" state={state}><Input name="name" required defaultValue={t?.name} state={state} /></Field></div>
-    <Field label="Catégorie *" name="category" state={state}><Select name="category" defaultValue={t?.category ?? "CONSULTATION"} state={state}>{Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
-    <Field label="Prix *" name="price" state={state}><Input name="price" required inputMode="decimal" defaultValue={t?.price} state={state} /></Field>
-    <Field label="Devise" name="currency" state={state}><Select name="currency" defaultValue={t?.currency ?? "USD"} state={state}><option value="USD">USD</option><option value="CDF">CDF</option></Select></Field>
-    <Field label="Unité" name="unit" state={state}><Input name="unit" defaultValue={t?.unit ?? "acte"} state={state} /></Field>
-    <div className="lg:col-span-3"><Field label="Spécialité (consultations)" name="specialtyId" state={state}><Select name="specialtyId" defaultValue={t?.specialtyId ?? ""} state={state}><option value="">Toutes</option>{specialties.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field></div>
-    <div className="lg:col-span-4 flex items-end gap-2"><SubmitButton variant={t ? "secondary" : "primary"}>{t ? "Enregistrer" : "Ajouter le tarif"}</SubmitButton><div className="flex-1"><FormMessage state={state} /></div></div>
-  </form>);
-}
-export function TariffToggle({ id, active, name }: { id: string; active: boolean; name: string }) {
-  const [state, action] = useActionToast(A.tariffToggleAction.bind(null, id, !active));
-  return <form action={action}><SubmitButton variant="ghost" pendingLabel="…" aria-label={`${active ? "Retirer" : "Réactiver"} ${name}`}>{active ? "Retirer" : "Réactiver"}</SubmitButton>{state?.error && <span className="text-sm text-danger">{state.error}</span>}</form>;
-}
-
 export function SimpleForm({ action, children, submit }: { action: Act; children: ReactNode; submit: string }) {
   const [state, run] = useActionToast(action);
   return <form action={run} key={state?.ok ? String(Math.random()) : "f"} className="space-y-3">{children}<FormMessage state={state} /><SubmitButton variant="secondary">{submit}</SubmitButton></form>;

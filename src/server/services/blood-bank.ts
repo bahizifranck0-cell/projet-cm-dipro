@@ -73,8 +73,10 @@ export async function transfuse(actor: Actor, unitId: string, raw: { patientId: 
     const admission = await tx.admission.findFirst({ where: { patientId: p.id, status: "ACTIVE" } });
     const done = await tx.bloodUnit.update({ where: { id: u.id }, data: { status: "TRANSFUSED", patientId: p.id, admissionId: admission?.id ?? null, transfusedAt: new Date(), transfusedById: actor.userId, outReason: raw.note?.trim() || null } });
     await addTimelineEntry(tx, { patientId: p.id, type: "TRANSFUSION", summary: `Transfusion : poche ${u.number}, ${BLOOD_COMPONENT[u.component].toLowerCase()} ${BLOOD_GROUP[u.bloodGroup]}${u.volumeMl ? `, ${u.volumeMl} ml` : ""}${raw.note?.trim() ? ` — ${raw.note.trim().slice(0, 120)}` : ""}`, refType: "BloodUnit", refId: u.id, actor, admissionId: admission?.id ?? null, visitId: admission?.visitId ?? null, department: "Banque de sang" });
-    // Facturation : seulement si l'hôpital a créé un tarif de code « TRANSFUSION » (aucun prix inventé)
-    const tariff = await tx.tariffItem.findFirst({ where: { code: "TRANSFUSION", active: true } });
+    // Facturation : seulement si l'hôpital a créé un tarif de transfusion (aucun prix inventé) — par sa référence
+    // interne « TRANSFUSION » ou, à défaut, une prestation dont le libellé contient « transfusion »
+    const tariff = await tx.tariffItem.findFirst({ where: { code: "TRANSFUSION", active: true } })
+      ?? await tx.tariffItem.findFirst({ where: { active: true, category: { in: ["MEDICAL_SERVICE", "OTHER"] }, name: { contains: "transfusion", mode: "insensitive" } }, orderBy: { createdAt: "asc" } });
     if (tariff) await tx.charge.create({ data: { patientId: p.id, visitId: admission?.visitId ?? null, admissionId: admission?.id ?? null, source: "SERVICE", sourceId: u.id, tariffItemId: tariff.id, description: `${tariff.name} — poche ${u.number}`, quantity: 1, unitPrice: tariff.price, currency: tariff.currency, total: tariff.price, createdById: actor.userId } });
     await audit(actor, { action: "BLOOD_OUT", module: "laboratory", entityType: "BloodUnit", entityId: u.id, details: { summary: `Poche ${u.number} transfusée à ${displayName(p)} (${p.patientNumber})` } }, tx);
     return done;

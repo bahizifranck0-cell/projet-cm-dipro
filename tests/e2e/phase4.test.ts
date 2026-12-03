@@ -22,7 +22,7 @@ const VIEWPORTS = [
 const PAGES = ["/", "/personnel", "/personnel/nouveau", "/utilisateurs", "/utilisateurs/nouveau", "/parametres/roles",
   "/parametres/departements", "/parametres/journal", "/parametres/guide-visuel", "/compte/mot-de-passe",
   "/patients", "/patients/nouveau", "/reception", "/reception?vue=jour", "/parametres/general",
-  "/medecin", "/rendez-vous", "/parametres/specialites", "/hospitalisation", "/hospitalisation/chambres", "/parametres/formulaires", "/laboratoire", "/laboratoire/catalogue", "/pharmacie", "/pharmacie/produits/nouveau", "/parametres", "/caisse", "/credits", "/entreprises", "/laboratoire/banque-de-sang", "/finance", "/finance/depenses", "/finance/journal", "/finance/parametres", "/tarifs", "/parametres/documents", "/parametres/documents?dossier=finances.recus", "/parametres/documents/importer", "/rapports", "/rapports?vue=exporter&apercu=1&cat=general&cat=finances", "/rapports?vue=caisses"];
+  "/medecin", "/rendez-vous", "/parametres/specialites", "/hospitalisation", "/hospitalisation/chambres", "/parametres/formulaires", "/laboratoire", "/laboratoire/catalogue", "/pharmacie", "/pharmacie/produits/nouveau", "/parametres", "/caisse", "/credits", "/entreprises", "/laboratoire/banque-de-sang", "/finance", "/finance/depenses", "/finance/journal", "/finance/parametres", "/parametres/tarifs", "/parametres/tarifs?retires=1", "/parametres/documents", "/parametres/documents?dossier=finances.recus", "/parametres/documents/importer", "/rapports", "/rapports?vue=exporter&apercu=1&cat=general&cat=finances", "/rapports?vue=caisses"];
 
 async function session(vp: (typeof VIEWPORTS)[number]) {
   const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, locale: "fr-FR" });
@@ -105,10 +105,10 @@ test("Navigation adaptée à chaque écran", async (t) => {
     await loginAs(page, ADMIN.u, ADMIN.p); await page.waitForURL(`${BASE}/`);
     const side = page.locator("#cmdpro-sidebar");
     assert.ok((await side.boundingBox())!.width >= 260);
-    await side.getByPlaceholder("Rechercher un module").fill("tarif");
+    await side.getByPlaceholder("Rechercher un module").fill("rendez");
     assert.equal(await side.getByRole("navigation").getByRole("link").count(), 1);
-    await side.getByRole("link", { name: "Tarifs" }).click();
-    await page.waitForURL(/tarifs/);
+    await side.getByRole("link", { name: "Rendez-vous" }).click();
+    await page.waitForURL(/rendez-vous/);
     await side.getByRole("button", { name: "Replier le menu" }).click();
     await page.waitForFunction(() => document.getElementById("cmdpro-sidebar")!.getBoundingClientRect().width <= 80); // après l'animation
     await page.reload();
