@@ -16,7 +16,7 @@ import { buttonClass } from "@/components/ui/button-class";
 import { ArrivalButton } from "@/components/patients/visit-dialogs";
 import { fmtDateTime } from "@/lib/labels";
 import { patientConsultations } from "@/server/services/consultations";
-import { listAppointments, APPT_STATUS } from "@/server/services/appointments";
+import { listAppointments, APPT_STATUS, APPT_TONE, BOOKED } from "@/server/services/appointments";
 import { listSpecialties } from "@/server/services/specialties";
 import { DOC_PERMISSION } from "@/server/services/documents";
 import { NewAppointment } from "@/components/medical/appointment-dialogs";
@@ -64,7 +64,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const beds = can(actor, "hospitalization", "create") && !activeAdmission ? await availableBeds() : null;
   const visibleDocs = docs.filter((d) => { const [m, a] = DOC_PERMISSION[d.type]; return can(actor, m, a) || can(actor, "documents", "view"); });
   const { start, end } = todayBounds();
-  const todayAppts = appts.filter((a) => a.status === "SCHEDULED" && a.scheduledAt >= new Date(start.getTime() - 86400e3) && a.scheduledAt < new Date(end.getTime() + 86400e3));
+  const todayAppts = appts.filter((a) => BOOKED.includes(a.status) && a.scheduledAt >= new Date(start.getTime() - 86400e3) && a.scheduledAt < new Date(end.getTime() + 86400e3));
 
   const visits = p.visits.length === 0 ? <EmptyState title="Aucun passage enregistré." /> : (
     <ol className="relative space-y-3 border-l border-white/20 pl-5">
@@ -130,7 +130,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           <div className="flex flex-wrap gap-2">
             {opts && can(actor, "reception", "create") && !open && <ArrivalButton patientId={p.id} departments={opts.departments} doctors={opts.doctors}
               appointments={todayAppts.map((a) => ({ id: a.id, name: `${a.number} — ${fmtDateTime(a.scheduledAt)} — Dr ${a.doctor.lastName.toUpperCase()}` }))} />}
-            {opts && can(actor, "appointments", "create") && <NewAppointment patientId={p.id} patientName={displayName(p)} doctors={opts.doctors} specialties={specs.map((x) => ({ id: x.id, name: x.name }))} />}
+            {opts && can(actor, "appointments", "create") && <NewAppointment patientId={p.id} patientName={displayName(p)} doctors={opts.doctors} specialties={specs.map((x) => ({ id: x.id, name: x.name }))} defaultDoctorId={actor.employeeId} />}
             {beds && <AdmitButton patientId={p.id} beds={beds} label="Admission" />}
             {activeAdmission && can(actor, "hospitalization", "view") && <Link href={`/hospitalisation/${activeAdmission.id}`} className={buttonClass("secondary")}>Voir l'hospitalisation</Link>}
             {can(actor, "patients", "update") && <Link href={`/patients/${p.id}/modifier`} className={buttonClass("secondary")}><Pencil className="size-4" />Modifier</Link>}
@@ -157,7 +157,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
                 </>}
               </li>))}</ul>) }] : []),
           ...(can(actor, "appointments", "view") ? [{ label: "Rendez-vous", count: appts.length, content: appts.length === 0 ? <EmptyState title="Aucun rendez-vous." /> : (
-            <ul className="space-y-2 text-sm">{appts.map((a) => <li key={a.id} className="flex flex-wrap justify-between gap-2 rounded-xl border border-white/15 p-3"><span><strong>{fmtDateTime(a.scheduledAt)}</strong> — Dr {a.doctor.lastName.toUpperCase()} · {a.reason} <span className="text-muted">({a.number})</span></span><Badge tone={a.status === "SCHEDULED" ? "blue" : "gray"}>{APPT_STATUS[a.status]}</Badge></li>)}</ul>) }] : []),
+            <ul className="space-y-2 text-sm">{appts.map((a) => <li key={a.id} className="relative flex flex-wrap justify-between gap-2 rounded-xl border border-white/15 p-3 hover:bg-white/8"><span><Link href={`/rendez-vous/${a.id}`} className="after:absolute after:inset-0 after:rounded-[inherit]"><strong>{fmtDateTime(a.scheduledAt)}</strong></Link> — Dr {a.doctor.lastName.toUpperCase()}{a.department && ` · ${a.department.name}`} · {a.reason} <span className="text-muted">({a.number})</span></span><Badge tone={APPT_TONE[a.status]}>{APPT_STATUS[a.status]}</Badge></li>)}</ul>) }] : []),
           ...(labs.length || can(actor, "laboratory", "view") ? [{ label: "Examens", count: labs.length, content: labs.length === 0 ? <EmptyState title="Aucun examen." /> : (
             <ul className="space-y-2 text-sm">{labs.map((r) => <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/15 p-3">
               <span><strong>{r.number}</strong> · {fmtDateTime(r.requestedAt)} — {r.items.map((i) => `${i.labTest.name}${r.status === "VALIDATED" && i.resultValue ? ` : ${i.resultValue} ${i.unit ?? ""}` : ""}`).join(", ")}</span>

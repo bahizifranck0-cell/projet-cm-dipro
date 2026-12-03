@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { CalendarPlus, CalendarClock, XCircle } from "lucide-react";
+import { CalendarPlus, CalendarClock, CheckCircle2, LogIn, UserRoundCog, UserX, XCircle } from "lucide-react";
 import { useActionToast } from "@/components/ui/toast";
-import { cancelAppointmentAction, createAppointmentAction, missedAction, rescheduleAction } from "@/app/(app)/consultations/actions";
+import { appointmentArrivalAction, cancelAppointmentAction, confirmAppointmentAction, createAppointmentAction, missedAction, reassignAppointmentAction, rescheduleAction } from "@/app/(app)/consultations/actions";
 import { Dialog } from "@/components/ui/dialog";
 import { Button, SubmitButton } from "@/components/ui/button";
 import { Field, FormMessage, Input, Select, Textarea } from "@/components/ui/form";
@@ -34,17 +34,42 @@ export function NewAppointment({ patientId, patientName, doctors, specialties, d
   </>);
 }
 
-export function AppointmentActions({ id, label }: { id: string; label: string }) {
-  const [mode, setMode] = useState<null | "move" | "cancel">(null);
+type ActionsProps = {
+  id: string; label: string; patientId: string; booked: boolean; scheduled: boolean;
+  canEdit: boolean; canArrive: boolean; canReassign: boolean; doctors: Opt[]; currentDoctorId: string;
+};
+
+/**
+ * Boutons d'un rendez-vous. Ils sont posés au-dessus du lien qui couvre la carte (relative z-10) :
+ * chacun n'exécute que sa propre action, le reste de la carte ouvre le dossier du patient.
+ */
+export function AppointmentActions({ id, label, patientId, booked, scheduled, canEdit, canArrive, canReassign, doctors, currentDoctorId }: ActionsProps) {
+  const [mode, setMode] = useState<null | "move" | "cancel" | "reassign">(null);
   const [mState, move] = useActionToast(rescheduleAction.bind(null, id));
   const [cState, cancel] = useActionToast(cancelAppointmentAction.bind(null, id));
-  const [xState, missed] = useActionToast(missedAction.bind(null, id));
-  useEffect(() => { if (mState?.ok || cState?.ok) setMode(null); }, [mState, cState]);
-  return (<div className="flex flex-wrap gap-2">
-    <Button variant="secondary" onClick={() => setMode("move")} aria-label={`Reporter ${label}`}><CalendarClock className="size-4" />Reporter</Button>
-    <Button variant="ghost" onClick={() => setMode("cancel")} aria-label={`Annuler ${label}`}><XCircle className="size-4" />Annuler</Button>
-    <form action={missed}><SubmitButton variant="ghost" pendingLabel="…" aria-label={`Marquer ${label} comme manqué`}>Manqué</SubmitButton></form>
-    {xState?.error && <p className="text-sm text-danger">{xState.error}</p>}
+  const [rState, reassign] = useActionToast(reassignAppointmentAction.bind(null, id));
+  const [, missed] = useActionToast(missedAction.bind(null, id));
+  const [, confirm] = useActionToast(confirmAppointmentAction.bind(null, id));
+  const [, arrive] = useActionToast(appointmentArrivalAction.bind(null, id, patientId));
+  useEffect(() => { if (mState?.ok || cState?.ok || rState?.ok) setMode(null); }, [mState, cState, rState]);
+  const others = doctors.filter((d) => d.id !== currentDoctorId);
+  return (<div className="relative z-10 flex flex-wrap gap-2">
+    {booked && canArrive && <form action={arrive}><SubmitButton pendingLabel="Enregistrement…" aria-label={`Enregistrer l'arrivée — ${label}`}><LogIn className="size-4" />Enregistrer l'arrivée</SubmitButton></form>}
+    {booked && scheduled && canEdit && <form action={confirm}><SubmitButton variant="secondary" pendingLabel="…" aria-label={`Confirmer ${label}`}><CheckCircle2 className="size-4" />Confirmer</SubmitButton></form>}
+    {canReassign && <Button variant="secondary" onClick={() => setMode("reassign")} aria-label={`Réaffecter ${label}`}><UserRoundCog className="size-4" />Réaffecter</Button>}
+    {booked && canEdit && <>
+      <Button variant="secondary" onClick={() => setMode("move")} aria-label={`Reporter ${label}`}><CalendarClock className="size-4" />Reporter</Button>
+      <Button variant="ghost" onClick={() => setMode("cancel")} aria-label={`Annuler ${label}`}><XCircle className="size-4" />Annuler</Button>
+      <form action={missed}><SubmitButton variant="ghost" pendingLabel="…" aria-label={`Marquer absent — ${label}`}><UserX className="size-4" />Absent</SubmitButton></form>
+    </>}
+    <Dialog open={mode === "reassign"} onClose={() => setMode(null)} title="Réaffecter le rendez-vous" size="sm">
+      <form action={reassign} className="space-y-4">
+        <p className="text-sm text-muted">Le médecin initial reste enregistré et la réaffectation figure dans l'historique. Si le patient est déjà arrivé, il passe dans la file du nouveau médecin.</p>
+        <Field label="Nouveau médecin *" name="doctorId" state={rState}><Select name="doctorId" required defaultValue="" state={rState}><option value="">Choisir…</option>{others.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
+        <Field label="Motif *" name="reason" state={rState}><Input name="reason" required placeholder="Ex. : médecin absent aujourd'hui" state={rState} /></Field>
+        <FormMessage state={rState} /><div className="flex justify-end"><SubmitButton>Réaffecter</SubmitButton></div>
+      </form>
+    </Dialog>
     <Dialog open={mode === "move"} onClose={() => setMode(null)} title="Reporter le rendez-vous" size="sm">
       <form action={move} className="space-y-4">
         <Field label="Nouvelle date et heure *" name="scheduledAt" state={mState}><Input name="scheduledAt" type="datetime-local" required defaultValue={local()} state={mState} /></Field>

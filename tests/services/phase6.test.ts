@@ -114,7 +114,7 @@ test("confidentialité : consultation de psychologie invisible aux autres spéci
   assert.equal((await cons.patientConsultations(recep.actor, patientId)).length, 0, "la réception ne voit pas les consultations");
 });
 
-test("rendez-vous : création + PDF, conflit d'horaire, report lié, annulation motivée, arrivée honorée", async () => {
+test("rendez-vous : création + PDF, conflit d'horaire, report lié, annulation motivée, arrivée dans la file", async () => {
   const at = new Date(Date.now() + 3 * 86400e3); at.setUTCMinutes(0, 0, 0);
   const local = new Date(at.getTime() + 2 * 3600e3).toISOString().slice(0, 16);
   await assert.rejects(appts.createAppointment(recep.actor, { patientId, doctorId: dentist.emp.id, scheduledAt: local, reason: "X" }), ForbiddenError);
@@ -127,13 +127,13 @@ test("rendez-vous : création + PDF, conflit d'horaire, report lié, annulation 
   const b = await appts.rescheduleAppointment(dentist.actor, a.id, { scheduledAt: later, reason: "Indisponibilité" });
   assert.equal(b.rescheduledFromId, a.id);
   assert.equal((await db.appointment.findUniqueOrThrow({ where: { id: a.id } })).status, "RESCHEDULED");
-  await assert.rejects(appts.cancelAppointment(dentist.actor, a.id, "x"), /prévu/);
+  await assert.rejects(appts.cancelAppointment(dentist.actor, a.id, "x"), /programmé ou confirmé/);
   await assert.rejects(appts.cancelAppointment(dentist.actor, b.id, ""), /motif/);
-  // Arrivée sur rendez-vous : orientation reprise et rendez-vous honoré
+  // Arrivée sur rendez-vous : orientation reprise, le patient attend dans la file du médecin
   const v = await reception.registerArrival(recep.actor, patientId, { appointmentId: b.id });
   assert.equal(v.orientedToDoctorId, dentist.emp.id);
   const bb = await db.appointment.findUniqueOrThrow({ where: { id: b.id }, include: { events: true } });
-  assert.equal(bb.status, "HONORED");
-  assert.deepEqual(bb.events.map((e) => e.status).sort(), ["HONORED", "SCHEDULED"]);
+  assert.equal(bb.status, "WAITING");
+  assert.deepEqual(bb.events.map((e) => e.status).sort(), ["ARRIVED", "SCHEDULED", "WAITING"]);
   assert.equal((await appts.listAppointments(recep.actor, { patientId })).length, 2);
 });

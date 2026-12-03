@@ -62,11 +62,18 @@ enum ReferralStatus {
   CANCELLED
 }
 
+// Cycle d'un rendez-vous : Programmé → Confirmé → Arrivé → En attente → En consultation → Terminé
+// (Transféré = réaffecté à un autre médecin ; Annulé, Absent, Reporté = sorties sans consultation).
 enum AppointmentStatus {
   SCHEDULED
-  HONORED
-  MISSED
+  CONFIRMED
+  ARRIVED
+  WAITING
+  IN_CONSULTATION
+  TRANSFERRED
+  COMPLETED
   CANCELLED
+  MISSED
   RESCHEDULED
 }
 
@@ -291,6 +298,7 @@ model Employee {
 
   consultations     Consultation[]
   appointments      Appointment[]  @relation("AppointmentDoctor")
+  initialAppointments Appointment[] @relation("AppointmentInitialDoctor")
   visitsAssigned    Visit[]        @relation("VisitDoctor")
   referralsTo       Referral[]     @relation("ReferralTo")
   admissionsDecided Admission[]    @relation("AdmissionDoctor")
@@ -644,6 +652,7 @@ model Visit {
   orientedToDoctor     Employee?        @relation("VisitDoctor", fields: [orientedToDoctorId], references: [id])
   coverageVoucher      CoverageVoucher? @relation(fields: [coverageVoucherId], references: [id])
 
+  appointment   Appointment?
   consultations Consultation[]
   referrals     Referral[]
   admissions    Admission[]
@@ -784,9 +793,16 @@ model Appointment {
   createdById       String
   createdAt         DateTime          @default(now())
   rescheduledFromId String?           @unique
+  // Médecin responsable à la création (conservé lors d'une réaffectation) et passage ouvert à l'arrivée
+  initialDoctorId   String?
+  visitId           String?           @unique
+  arrivedAt         DateTime?
+  completedAt       DateTime?
 
   patient         Patient            @relation(fields: [patientId], references: [id])
   doctor          Employee           @relation("AppointmentDoctor", fields: [doctorId], references: [id])
+  initialDoctor   Employee?          @relation("AppointmentInitialDoctor", fields: [initialDoctorId], references: [id])
+  visit           Visit?             @relation(fields: [visitId], references: [id])
   specialty       Specialty?         @relation(fields: [specialtyId], references: [id])
   department      Department?        @relation(fields: [departmentId], references: [id])
   consultation    Consultation?      @relation(fields: [consultationId], references: [id])
@@ -810,6 +826,9 @@ model AppointmentEvent {
   reason        String?
   byUserId      String
   at            DateTime          @default(now())
+  // Réaffectation : médecin quitté et médecin désigné
+  fromDoctorId  String?
+  toDoctorId    String?
 
   appointment Appointment @relation(fields: [appointmentId], references: [id])
 

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { actionActor } from "@/server/auth/current";
 import * as cons from "@/server/services/consultations";
 import * as appts from "@/server/services/appointments";
+import * as reception from "@/server/services/reception";
 import { runAction, str, type ActionState } from "@/server/actions/result";
 
 export async function startConsultationAction(visitId: string, _: ActionState, fd: FormData): Promise<ActionState> {
@@ -60,13 +61,13 @@ export async function createAppointmentAction(_: ActionState, fd: FormData): Pro
   });
 }
 export async function rescheduleAction(id: string, _: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => { const a = await appts.rescheduleAppointment(await actionActor(), id, { scheduledAt: str(fd, "scheduledAt") ?? "", reason: str(fd, "reason") }); revalidatePath("/rendez-vous"); return `Rendez-vous reporté (${a.number}).`; });
+  return runAction(async () => { const a = await appts.rescheduleAppointment(await actionActor(), id, { scheduledAt: str(fd, "scheduledAt") ?? "", reason: str(fd, "reason") }); revalidatePath("/rendez-vous", "layout"); return `Rendez-vous reporté (${a.number}).`; });
 }
 export async function cancelAppointmentAction(id: string, _: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => { await appts.cancelAppointment(await actionActor(), id, str(fd, "reason") ?? ""); revalidatePath("/rendez-vous"); return "Rendez-vous annulé."; });
+  return runAction(async () => { await appts.cancelAppointment(await actionActor(), id, str(fd, "reason") ?? ""); revalidatePath("/rendez-vous", "layout"); return "Rendez-vous annulé."; });
 }
 export async function missedAction(id: string, _: ActionState): Promise<ActionState> {
-  return runAction(async () => { await appts.markMissed(await actionActor(), id); revalidatePath("/rendez-vous"); return "Rendez-vous marqué comme manqué."; });
+  return runAction(async () => { await appts.markMissed(await actionActor(), id); revalidatePath("/rendez-vous", "layout"); return "Patient marqué absent."; });
 }
 
 // ── Constantes et complément (§7) ──
@@ -84,4 +85,23 @@ export async function vitalsAction(target: { consultationId?: string; admissionI
 }
 export async function addendumAction(consultationId: string, _: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => { await cons.addAddendum(await actionActor(), consultationId, str(fd, "content") ?? ""); revalidatePath(`/consultations/${consultationId}`); return "Complément signé et ajouté."; });
+}
+
+export async function confirmAppointmentAction(id: string, _: ActionState): Promise<ActionState> {
+  return runAction(async () => { await appts.confirmAppointment(await actionActor(), id); revalidatePath("/rendez-vous", "layout"); return "Rendez-vous confirmé."; });
+}
+export async function reassignAppointmentAction(id: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    await appts.reassignAppointment(await actionActor(), id, { doctorId: str(fd, "doctorId"), reason: str(fd, "reason") });
+    revalidatePath("/rendez-vous", "layout"); revalidatePath("/medecin");
+    return "Rendez-vous réaffecté : le nouveau médecin le voit dans sa liste.";
+  });
+}
+/** « Enregistrer l'arrivée » directement depuis le rendez-vous : le patient entre dans la file du médecin responsable. */
+export async function appointmentArrivalAction(id: string, patientId: string, _: ActionState): Promise<ActionState> {
+  return runAction(async () => {
+    await reception.registerArrival(await actionActor(), patientId, { appointmentId: id });
+    revalidatePath("/rendez-vous", "layout"); revalidatePath("/reception"); revalidatePath(`/patients/${patientId}`);
+    return "Arrivée enregistrée : le patient est dans la file d'attente du médecin.";
+  });
 }

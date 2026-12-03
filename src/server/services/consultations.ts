@@ -12,6 +12,7 @@ import { validateFormData, type FormField } from "./specialties";
 import { opt, parse } from "./validation";
 import { addTimelineEntry } from "./timeline";
 import { getSetting } from "./settings";
+import { syncAppointmentFromVisit } from "./appointments";
 
 /** Affectations médicales actives de l'utilisateur (un médecin peut en avoir plusieurs si l'administration le décide). */
 export async function myAssignments(actor: Actor) {
@@ -38,7 +39,8 @@ export async function doctorQueue(actor: Actor) {
       ],
     },
     orderBy: [{ priority: "desc" }, { arrivedAt: "asc" }],
-    include: { patient: true, orientedToDepartment: true, consultations: { where: { status: "DRAFT" }, select: { id: true, doctorId: true } } },
+    include: { patient: true, orientedToDepartment: true, consultations: { where: { status: "DRAFT" }, select: { id: true, doctorId: true } },
+      appointment: { select: { id: true, number: true, status: true, initialDoctorId: true, doctorId: true } } },
   });
 }
 
@@ -64,6 +66,7 @@ export async function startConsultation(actor: Actor, visitId: string, specialty
     // Le paiement d'avance est rattaché à cette consultation (une consultation suivante devra être payée à son tour)
     if (prepaid) await tx.charge.update({ where: { id: prepaid.id }, data: { sourceId: c.id } });
     await tx.visit.update({ where: { id: visitId }, data: { status: "IN_CONSULTATION" } });
+    await syncAppointmentFromVisit(tx, actor.userId, visitId, "IN_CONSULTATION");
     await addTimelineEntry(tx, { patientId: visit.patientId, type: "VISIT", summary: `Pris en charge en consultation — Dr ${actor.displayName}`, refType: "Consultation", refId: c.id, actor, visitId });
     await audit(actor, { action: "CREATE", module: "consultations", entityType: "Consultation", entityId: c.id, details: { patientId: visit.patientId, specialtyId } }, tx);
     return c;
@@ -196,6 +199,8 @@ export async function signConsultation(actor: Actor, id: string, opts: { closeVi
     if (visit.status === "IN_CONSULTATION") { // (un passage « ADMITTED » reste ouvert jusqu'à la sortie)
       if (referral) {
         await tx.visit.update({ where: { id: c.visitId }, data: { status: "ORIENTED", orientedToDepartmentId: referral.toDepartmentId, orientedToDoctorId: referral.toDoctorId } });
+        // La consultation du rendez-vous est terminée ; la suite (confrère) se poursuit sur le passage
+        await syncAppointmentFromVisit(tx, actor.userId, c.visitId, "COMPLETED", "Consultation signée — patient orienté vers un confrère");
         const [dep, doc] = await Promise.all([
           referral.toDepartmentId ? tx.department.findUnique({ where: { id: referral.toDepartmentId }, select: { name: true } }) : null,
           referral.toDoctorId ? tx.employee.findUnique({ where: { id: referral.toDoctorId }, select: { firstName: true, lastName: true } }) : null,
@@ -203,6 +208,7 @@ export async function signConsultation(actor: Actor, id: string, opts: { closeVi
         await addTimelineEntry(tx, { ...base, type: "VISIT", refType: "Referral", refId: referral.id, summary: `Orienté vers ${[doc && `Dr ${doc.lastName.toUpperCase()} ${doc.firstName}`, dep?.name].filter(Boolean).join(" — ")} par Dr ${actor.displayName}` });
       } else if (opts.closeVisit) {
         await tx.visit.update({ where: { id: c.visitId }, data: { status: "CLOSED", closedAt: new Date() } });
+        await syncAppointmentFromVisit(tx, actor.userId, c.visitId, "COMPLETED", "Consultation signée — fin du passage");
         await addTimelineEntry(tx, { ...base, type: "VISIT", refType: "Visit", refId: c.visitId, summary: "Fin du passage" });
       }
     }

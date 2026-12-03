@@ -37,7 +37,7 @@ import { createPdf, paragraph } from "../src/server/pdf";
 
 const RealDate = globalThis.Date;
 const NOW = new Date().getTime(); // heure réelle au lancement : toutes les dates simulées s'y rapportent
-const MARK = "demo.cdc13.v3", LOCK = "demo.cdc13.verrou";
+const MARK = "demo.cdc13.v4", LOCK = "demo.cdc13.verrou";
 const DAYS = 90;
 
 // Générateur pseudo-aléatoire déterministe : la même démo à chaque construction.
@@ -417,6 +417,23 @@ async function generate(log: (m: string) => void) {
   for (const [j, i] of pids.map((_, x) => x).filter((x) => pids[x]).slice(0, 5).entries()) {
     const s = specFor(i);
     await appts.createAppointment(A[doctor[s]], { patientId: pids[i], doctorId: emp[doctor[s]], specialtyId: specs[s].id, scheduledAt: `${iso(new Date(NOW + (j + 1) * 86400e3))}T${String(8 + j).padStart(2, "0")}:30`, reason: "Contrôle" }).catch(() => undefined);
+  }
+  // Parcours du jour : un patient arrivé (dans la file du médecin), un rendez-vous réaffecté (médecin absent), un confirmé
+  {
+    setDemoClock(dayAt(0, 7, 0));
+    const busy = new Set((await db.visit.findMany({ where: { status: { in: reception.OPEN_STATUSES } }, select: { patientId: true } })).map((v) => v.patientId));
+    const free = pids.map((pid, i) => ({ pid, i })).filter((x) => x.pid && !busy.has(x.pid)).slice(-3);
+    const today = iso(new Date(NOW));
+    const made: (Awaited<ReturnType<typeof appts.createAppointment>> | null)[] = [];
+    for (const [j, x] of free.entries()) {
+      const s = specFor(x.i);
+      made.push(await appts.createAppointment(A[doctor[s]], { patientId: x.pid, specialtyId: specs[s].id, scheduledAt: `${today}T${String(9 + j).padStart(2, "0")}:30`, reason: ["Contrôle tension", "Résultats d'analyses", "Suivi de traitement"][j] }).catch(() => null));
+    }
+    setDemoClock(dayAt(0, 9, 20));
+    if (made[0]) await reception.registerArrival(recep, made[0].patientId, { appointmentId: made[0].id }).catch(() => undefined);
+    const other = made[1] && Object.values(doctor).map((u) => emp[u]).find((id) => id !== made[1]!.doctorId);
+    if (made[1] && other) await appts.reassignAppointment(secr, made[1].id, { doctorId: other, reason: "Médecin absent ce matin" }).catch(() => undefined);
+    if (made[2]) await appts.confirmAppointment(secr, made[2].id).catch(() => undefined);
   }
   void visits;
   // ── Bibliothèque documentaire : rapports archivés et pièces déposées à la main (exemples fictifs) ──

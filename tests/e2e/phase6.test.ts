@@ -145,7 +145,7 @@ test("Phase 6 — spécialités, consultation, ordonnance, rendez-vous", async (
   await t.test("réception : rendez-vous visible avec son document, interdit de lire l'ordonnance", async () => {
     await recep.goto(`${BASE}/rendez-vous?q=${encodeURIComponent(`BAHATI${run}`)}`);
     await recep.getByText("Contrôle après obturation").waitFor();
-    const href = await recep.getByRole("link", { name: /Document du rendez-vous/ }).getAttribute("href");
+    const href = await recep.getByRole("link", { name: /Imprimer le rendez-vous/ }).getAttribute("href");
     assert.equal((await recep.request.get(`${BASE}${href}`)).status(), 200);
     const rx = await db.document.findFirstOrThrow({ where: { patientId, type: "PRESCRIPTION" } });
     assert.equal((await recep.request.get(`${BASE}/fichiers/documents/${rx.id}`)).status(), 403, "ordonnance réservée au personnel médical");

@@ -3,7 +3,7 @@ import { CalendarDays, ClipboardList, Stethoscope, Users } from "lucide-react";
 import { requirePage } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
 import { doctorQueue, myAssignments } from "@/server/services/consultations";
-import { listAppointments, APPT_STATUS } from "@/server/services/appointments";
+import { listAppointments, APPT_STATUS, APPT_TONE } from "@/server/services/appointments";
 import { ageFrom, displayName } from "@/server/services/patients";
 import { todayBounds } from "@/lib/normalize";
 import { db } from "@/server/db";
@@ -43,7 +43,7 @@ export default async function Page() {
               const mine = v.consultations.find((c) => c.doctorId === actor.employeeId);
               return (<li key={v.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center">
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2"><Link href={`/patients/${v.patient.id}`} className="font-semibold hover:underline">{name}</Link>{v.priority && <Badge tone="red">Urgent</Badge>}{v.status === "IN_CONSULTATION" && <Badge tone="amber">En consultation</Badge>}</p>
+                  <p className="flex flex-wrap items-center gap-2"><Link href={`/patients/${v.patient.id}`} className="font-semibold hover:underline">{name}</Link>{v.priority && <Badge tone="red">Urgent</Badge>}{v.status === "IN_CONSULTATION" && <Badge tone="amber">En consultation</Badge>}{v.appointment && <Link href={`/rendez-vous/${v.appointment.id}`} className="text-xs underline-offset-2 hover:underline"><Badge tone="blue">Rendez-vous {v.appointment.number}</Badge></Link>}{v.appointment?.status === "TRANSFERRED" && <Badge tone="amber">Transféré vers vous</Badge>}</p>
                   <p className="text-sm text-muted">{v.patient.patientNumber}{age !== null && ` · ${age} ans`} · arrivé {fmtDateTime(v.arrivedAt)}{v.reason && ` · ${v.reason}`}</p>
                 </div>
                 <StartConsultation visitId={v.id} specialties={specs} label={name} existing={mine?.id} />
@@ -53,9 +53,9 @@ export default async function Page() {
         </Card>
         <div className="space-y-5">
           <Card>
-            <h2 className="mb-3 flex items-center gap-2 text-lg font-semibold"><CalendarDays className="size-5" />Rendez-vous du jour</h2>
+            <h2 className="mb-3 flex items-center justify-between gap-2 text-lg font-semibold"><span className="flex items-center gap-2"><CalendarDays className="size-5" />Rendez-vous du jour</span><Link href="/rendez-vous" className="text-sm font-normal text-brand-100 hover:underline">Mes rendez-vous</Link></h2>
             {appts.length === 0 ? <p className="text-sm text-muted">Aucun rendez-vous aujourd'hui.</p> : (
-              <ul className="space-y-2 text-sm">{appts.map((a) => <li key={a.id} className="flex justify-between gap-2"><span><strong>{hm.format(a.scheduledAt)}</strong> — {displayName(a.patient)}</span><Badge tone={a.status === "SCHEDULED" ? "blue" : "gray"}>{APPT_STATUS[a.status]}</Badge></li>)}</ul>
+              <ul className="space-y-2 text-sm">{appts.map((a) => <li key={a.id} className="flex justify-between gap-2"><span><strong>{hm.format(a.scheduledAt)}</strong> — {displayName(a.patient)}</span><Badge tone={APPT_TONE[a.status]}>{APPT_STATUS[a.status]}</Badge></li>)}</ul>
             )}
           </Card>
           <Card>

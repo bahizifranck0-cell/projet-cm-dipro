@@ -45,7 +45,7 @@ export async function roleDashboard(actor: Actor): Promise<DashSection[]> {
     const a = (s: string) => appts.find((x) => x.status === s)?._count._all ?? 0;
     const b = (s: string) => beds.find((x) => x.status === s)?._count._all ?? 0;
     const cards: DashCard[] = [
-      { label: "Rendez-vous du jour", value: appts.reduce((x, y) => x + y._count._all, 0), href: "/rendez-vous", hint: `${a("SCHEDULED")} prévus · ${a("HONORED")} honorés · ${a("MISSED")} manqués` },
+      { label: "Rendez-vous du jour", value: appts.reduce((x, y) => x + y._count._all, 0), href: "/rendez-vous", hint: `${a("SCHEDULED") + a("CONFIRMED")} attendus · ${a("WAITING") + a("ARRIVED") + a("TRANSFERRED") + a("IN_CONSULTATION")} présents · ${a("COMPLETED")} terminés · ${a("MISSED")} absents` },
       { label: "En salle d'attente", value: waiting, tone: "amber", href: "/reception" },
       { label: "Nouveaux patients aujourd'hui", value: newPatients, tone: "blue", href: "/patients" },
       { label: "Lits libres / occupés", value: `${b("AVAILABLE")} / ${b("OCCUPIED")}`, tone: "green", href: "/hospitalisation" },
@@ -61,7 +61,7 @@ export async function roleDashboard(actor: Actor): Promise<DashSection[]> {
   if (can(actor, "consultations", "create") && actor.employeeId) {
     const me = actor.employeeId;
     const [appts, drafts, results, hosp, rx] = await Promise.all([
-      db.appointment.count({ where: { doctorId: me, scheduledAt: { gte: start, lt: end }, status: { in: ["SCHEDULED", "HONORED"] } } }),
+      db.appointment.count({ where: { doctorId: me, scheduledAt: { gte: start, lt: end }, status: { notIn: ["CANCELLED", "MISSED", "RESCHEDULED"] } } }),
       db.consultation.count({ where: { doctorId: me, status: "DRAFT" } }),
       db.labRequest.findMany({ where: { consultation: { doctorId: me }, OR: [{ status: "VALIDATED", validatedAt: { gte: new Date(Date.now() - 7 * 86400e3) } }, { critical: true, status: { not: "CANCELLED" }, requestedAt: { gte: new Date(Date.now() - 7 * 86400e3) } }] }, orderBy: [{ critical: "desc" }, { validatedAt: "desc" }], take: 8, include: { patient: true } }),
       db.admission.count({ where: { status: "ACTIVE", decidedByDoctorId: me } }),

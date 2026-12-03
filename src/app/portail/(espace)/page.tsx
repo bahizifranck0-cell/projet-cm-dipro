@@ -43,7 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     <Card><H id="rendez-vous">Mes rendez-vous</H>
       {d.appts.length === 0 ? <EmptyState title="Aucun rendez-vous." /> : <ul className="space-y-2 text-sm">{d.appts.map((a) => { const doc = docFor("Appointment", a.id); return (
         <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/15 p-3"><span><strong>{fmtDateTime(a.scheduledAt)}</strong> — Dr {a.doctor.lastName.toUpperCase()}{a.specialty && ` (${a.specialty.name})`} · {a.reason}</span>
-          <span className="flex items-center gap-2"><Badge tone={a.status === "SCHEDULED" ? "blue" : "gray"}>{APPT_STATUS[a.status]}</Badge>{doc && a.status === "SCHEDULED" && <a href={docUrl(doc.id)} className="font-semibold text-brand-300 underline">PDF</a>}</span></li>); })}</ul>}
+          <span className="flex items-center gap-2"><Badge tone={a.status === "SCHEDULED" || a.status === "CONFIRMED" ? "blue" : "gray"}>{APPT_STATUS[a.status]}</Badge>{doc && a.status === "SCHEDULED" && <a href={docUrl(doc.id)} className="font-semibold text-brand-300 underline">PDF</a>}</span></li>); })}</ul>}
     </Card>
 
     {d.admissions.length > 0 && <Card><H id="hospitalisations">Mes hospitalisations</H><ul className="space-y-2 text-sm">{d.admissions.map((a) => (

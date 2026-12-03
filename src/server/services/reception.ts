@@ -7,6 +7,7 @@ import { audit } from "./audit";
 import { opt, parse } from "./validation";
 import { addTimelineEntry } from "./timeline";
 import type { Tx } from "../db";
+import { BOOKED, followVisitReorientation, linkArrival, syncAppointmentFromVisit } from "./appointments";
 
 export const OPEN_STATUSES: VisitStatus[] = ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"];
 
@@ -41,8 +42,8 @@ export async function registerArrival(actor: Actor, patientId: string, raw: unkn
   if (!(await db.patient.findUnique({ where: { id: patientId } }))) throw new ValidationError("Dossier patient introuvable.");
   const open = await db.visit.findFirst({ where: { patientId, status: { in: OPEN_STATUSES } } });
   if (open) throw new ValidationError("Ce patient a déjà un passage en cours : orientez-le depuis la file d'attente.");
-  // Arrivée sur rendez-vous : orientation reprise du rendez-vous, qui passe à « honoré »
-  const appt = d.appointmentId ? await db.appointment.findFirst({ where: { id: d.appointmentId, patientId, status: "SCHEDULED" } }) : null;
+  // Arrivée sur rendez-vous : orientation reprise du rendez-vous ; le patient entre dans la file du médecin responsable
+  const appt = d.appointmentId ? await db.appointment.findFirst({ where: { id: d.appointmentId, patientId, status: { in: BOOKED } } }) : null;
   if (d.appointmentId && !appt) throw new ValidationError("Rendez-vous introuvable ou déjà traité.");
   if (appt) { d.doctorId ??= appt.doctorId; d.departmentId ??= appt.departmentId ?? undefined; d.reason ??= `Rendez-vous ${appt.number} — ${appt.reason}`; }
   await checkTargets(d.departmentId, d.doctorId);
@@ -56,8 +57,8 @@ export async function registerArrival(actor: Actor, patientId: string, raw: unkn
         },
       });
       if (appt) {
-        await tx.appointment.update({ where: { id: appt.id }, data: { status: "HONORED", events: { create: { status: "HONORED", byUserId: actor.userId } } } });
-        await addTimelineEntry(tx, { patientId, type: "APPOINTMENT", summary: `Rendez-vous ${appt.number} honoré`, refType: "Appointment", refId: appt.id, actor, visitId: v.id });
+        await linkArrival(tx, actor.userId, appt.id, v);
+        await addTimelineEntry(tx, { patientId, type: "APPOINTMENT", summary: `Arrivée sur rendez-vous ${appt.number}`, refType: "Appointment", refId: appt.id, actor, visitId: v.id });
       }
       const to = await orientationLabel(tx, d.departmentId, d.doctorId);
       await addTimelineEntry(tx, { patientId, type: "VISIT", summary: `Arrivée${d.priority ? " (urgence)" : ""}${to ? ` — orienté vers ${to}` : " — en attente d'orientation"}`, refType: "Visit", refId: v.id, actor, visitId: v.id, department: "Réception" });
@@ -82,6 +83,7 @@ export async function orientVisit(actor: Actor, visitId: string, raw: unknown) {
   await checkTargets(d.departmentId, d.doctorId);
   await db.$transaction(async (tx) => {
     await tx.visit.update({ where: { id: visitId }, data: { orientedToDepartmentId: d.departmentId ?? null, orientedToDoctorId: d.doctorId ?? null, status: "ORIENTED" } });
+    await followVisitReorientation(tx, actor.userId, visitId, d.doctorId, d.departmentId);
     await addTimelineEntry(tx, { patientId: v.patientId, type: "VISIT", summary: `Orienté vers ${await orientationLabel(tx, d.departmentId, d.doctorId)}`, refType: "Visit", refId: visitId, actor, visitId, department: "Réception" });
     await audit(actor, {
       action: "ORIENT", module: "reception", entityType: "Visit", entityId: visitId,
@@ -99,6 +101,7 @@ export async function cancelVisit(actor: Actor, visitId: string, reasonRaw: stri
   if (v.status !== "WAITING" && v.status !== "ORIENTED") throw new ValidationError("Seul un passage pas encore pris en charge peut être annulé à l'accueil.");
   await db.$transaction(async (tx) => {
     await tx.visit.update({ where: { id: visitId }, data: { status: "CANCELLED", cancelReason: reason.slice(0, 300), closedAt: new Date() } });
+    await syncAppointmentFromVisit(tx, actor.userId, visitId, "CANCELLED", `Passage annulé — ${reason.slice(0, 200)}`);
     await addTimelineEntry(tx, { patientId: v.patientId, type: "VISIT", summary: `Passage annulé — ${reason.slice(0, 200)}`, refType: "Visit", refId: visitId, actor, visitId, department: "Réception" });
     await audit(actor, { action: "CANCEL", module: "reception", entityType: "Visit", entityId: visitId, details: { reason } }, tx);
   });

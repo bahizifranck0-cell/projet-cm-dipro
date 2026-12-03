@@ -71,7 +71,7 @@ export async function buildReport(actor: Actor, f: ReportFilter) {
   return { filter: f, medical, lab, pharmacy, finance, hr };
 }
 
-const APPT: Record<string, string> = { SCHEDULED: "Prévus", HONORED: "Honorés", MISSED: "Manqués", CANCELLED: "Annulés", RESCHEDULED: "Reportés" };
+const APPT: Record<string, string> = { SCHEDULED: "Programmés", CONFIRMED: "Confirmés", ARRIVED: "Arrivés", WAITING: "En attente", IN_CONSULTATION: "En consultation", TRANSFERRED: "Transférés", COMPLETED: "Terminés", MISSED: "Absents", CANCELLED: "Annulés", RESCHEDULED: "Reportés" };
 const ADM: Record<string, string> = { EMERGENCY: "Urgences", HOSPITALIZATION: "Hospitalisations", MATERNITY: "Maternité" };
 const LAB: Record<string, string> = { REQUESTED: "Nouvelles", SAMPLED: "Prélevées", IN_PROGRESS: "En cours", AWAITING_VALIDATION: "À valider", VALIDATED: "Validées", CANCELLED: "Annulées" };
 const MV: Record<string, string> = { ENTRY: "Entrées", SALE: "Ventes", PATIENT_CONSUMPTION: "Consommations patients", ADJUSTMENT: "Corrections", REVERSAL: "Annulations" };

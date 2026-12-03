@@ -3,6 +3,7 @@
 // les graphiques (courbes, histogrammes comparatifs, camemberts) et des tableaux détaillés.
 // Toutes les valeurs sont calculées à partir des tables de CMD Pro : rien n'est inventé ; ce qui n'existe pas
 // dans le système (par ex. le pointage des présences) est signalé comme tel.
+import { APPT_STATUS } from "./appointments";
 import { reportFolder } from "./document-folders";
 import { Prisma, type CashRegister, type Currency } from "@prisma/client";
 import { db } from "../db";
@@ -91,6 +92,9 @@ async function expTotals(r: { from: Date; to: Date }, rate: Prisma.Decimal | nul
 }
 const visitWhere = (r: { from: Date; to: Date }, departmentId?: string): Prisma.VisitWhereInput => ({ arrivedAt: range(r), status: { not: "CANCELLED" }, orientedToDepartmentId: departmentId });
 const consWhere = (r: { from: Date; to: Date }, departmentId?: string): Prisma.ConsultationWhereInput => ({ startedAt: range(r), status: { not: "CANCELLED" }, ...(departmentId ? { specialty: { departments: { some: { departmentId } } } } : {}) });
+
+// Patient venu au rendez-vous (arrivée enregistrée), quelle que soit la suite du parcours
+const CAME: string[] = ["ARRIVED", "WAITING", "IN_CONSULTATION", "TRANSFERRED", "COMPLETED"];
 
 const CATEGORIES: Record<string, Def> = {
   general: {
@@ -210,24 +214,24 @@ const CATEGORIES: Record<string, Def> = {
     },
   },
   rendezvous: {
-    label: "Rendez-vous", description: "Rendez-vous par statut, par médecin et par période ; taux de rendez-vous honorés.",
+    label: "Rendez-vous", description: "Rendez-vous par statut, par médecin et par période ; taux de présence, consultations terminées.",
     allowed: (a) => can(a, "appointments", "view") || can(a, "reports", "view"),
     async build(_a, { f, P, bs }) {
       const where = (r: { from: Date; to: Date }): Prisma.AppointmentWhereInput => ({ scheduledAt: range(r), departmentId: f.departmentId });
       const [list, before] = await Promise.all([db.appointment.findMany({ where: where(f), select: { scheduledAt: true, status: true, doctorId: true } }), db.appointment.count({ where: where(P) })]);
-      const ST: Record<string, string> = { SCHEDULED: "Prévus", HONORED: "Honorés", MISSED: "Manqués", CANCELLED: "Annulés", RESCHEDULED: "Reportés" };
       const n = (s: string) => list.filter((x) => x.status === s).length;
-      const past = n("HONORED") + n("MISSED");
+      const came = (l: typeof list) => l.filter((x) => CAME.includes(x.status)).length;
+      const past = came(list) + n("MISSED");
       const docs = await db.employee.findMany({ where: { id: { in: [...new Set(list.map((x) => x.doctorId))] } }, select: { id: true, firstName: true, lastName: true } });
       const dr = (id: string) => { const d = docs.find((e) => e.id === id); return d ? `Dr ${d.lastName.replace(/ \(fictif\)/, "").toUpperCase()} ${d.firstName}` : "—"; };
       return { key: "rendezvous", title: "Rapport des rendez-vous", description: this.description,
-        kpis: [kpi("Rendez-vous", list.length, before, nf), kpi("Honorés", n("HONORED"), null, nf), kpi("Manqués", n("MISSED"), null, nf), kpi("Taux de présence", past ? (n("HONORED") / past) * 100 : 0, null, pct, "parmi les rendez-vous passés")],
+        kpis: [kpi("Rendez-vous", list.length, before, nf), kpi("Patients venus", came(list), null, nf), kpi("Consultations terminées", n("COMPLETED"), null, nf), kpi("Absents", n("MISSED"), null, nf), kpi("Taux de présence", past ? (came(list) / past) * 100 : 0, null, pct, "parmi les rendez-vous passés")],
         charts: [
-          pie("Rendez-vous par statut", "count", Object.keys(ST).map((s) => ({ label: ST[s], value: n(s) })), "Aucun rendez-vous sur la période."),
+          pie("Rendez-vous par statut", "count", (Object.keys(APPT_STATUS) as (keyof typeof APPT_STATUS)[]).map((s) => ({ label: APPT_STATUS[s], value: n(s) })), "Aucun rendez-vous sur la période."),
           { kind: "line", title: "Rendez-vous par période", unit: "count", series: [series("Rendez-vous", bs, list.map((x) => ({ at: x.scheduledAt })))] },
         ],
-        tables: [{ title: "Par médecin", columns: ["Médecin", "Total", "Honorés", "Manqués", "Annulés"], widths: [175, 80, 80, 80, 80], align: ["left", "right", "right", "right", "right"],
-          rows: [...new Set(list.map((x) => x.doctorId))].map((id) => { const l = list.filter((x) => x.doctorId === id); return [dr(id), String(l.length), String(l.filter((x) => x.status === "HONORED").length), String(l.filter((x) => x.status === "MISSED").length), String(l.filter((x) => x.status === "CANCELLED").length)]; }) }],
+        tables: [{ title: "Par médecin", columns: ["Médecin", "Total", "Venus", "Terminés", "Absents", "Annulés"], widths: [155, 64, 64, 64, 64, 64], align: ["left", "right", "right", "right", "right", "right"],
+          rows: [...new Set(list.map((x) => x.doctorId))].map((id) => { const l = list.filter((x) => x.doctorId === id); return [dr(id), String(l.length), String(came(l)), String(l.filter((x) => x.status === "COMPLETED").length), String(l.filter((x) => x.status === "MISSED").length), String(l.filter((x) => x.status === "CANCELLED").length)]; }) }],
         notes: [] };
     },
   },

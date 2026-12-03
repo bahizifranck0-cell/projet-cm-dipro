@@ -1,3 +1,4 @@
+import { syncAppointmentFromVisit } from "./appointments";
 import { z } from "zod";
 import { Prisma, type AdmissionType, type FormContext } from "@prisma/client";
 import { db, type Tx } from "../db";
@@ -78,6 +79,7 @@ export async function admit(actor: Actor, raw: unknown) {
     const v = visit ?? await tx.visit.create({ data: { patientId: d.patientId, reason: d.reason ?? ADMISSION_TYPE[d.type], registeredById: actor.userId, priority: d.type === "EMERGENCY" } });
     const a = await tx.admission.create({ data: { patientId: d.patientId, visitId: v.id, type: d.type, reason: d.reason, admittedById: actor.userId, decidedByDoctorId: actor.employeeId } });
     await tx.visit.update({ where: { id: v.id }, data: { status: "ADMITTED" } });
+    await syncAppointmentFromVisit(tx, actor.userId, v.id, "COMPLETED", "Consultation terminée — patient admis");
     const bed = d.bedId ? await placeInBed(tx, a.id, d.bedId, actor.userId) : null;
     await addTimelineEntry(tx, { patientId: d.patientId, type: "ADMISSION", summary: `Admission (${ADMISSION_TYPE[d.type].toLowerCase()})${d.reason ? ` — ${d.reason.slice(0, 150)}` : ""}`, refType: "Admission", refId: a.id, actor, visitId: v.id, admissionId: a.id, department: "Urgences et hospitalisation" });
     if (bed) await addTimelineEntry(tx, { patientId: d.patientId, type: "BED", summary: `Lit attribué : ${bed}`, refType: "Admission", refId: a.id, actor, visitId: v.id, admissionId: a.id, department: "Urgences et hospitalisation" });
@@ -263,7 +265,10 @@ export async function discharge(actor: Actor, admissionId: string, notes?: strin
       await notifyPermission("hospitalization", "update", { module: "hospitalization", type: "BED_FREED", title: `Lit libéré : ${open.bed.room.code} — ${open.bed.code}`, body: open.bed.room.name, entityType: "Bed", entityId: open.bedId, link: "/hospitalisation", dedupeKey: `bed-free:${open.id}` }, tx, actor.userId);
     }
     await tx.admission.update({ where: { id: admissionId }, data: { status: "DISCHARGED", dischargedAt: new Date(), dischargedById: actor.userId, dischargeNotes: notes?.trim() || null, dischargeCreditRequestId: credit?.id ?? null } });
-    if (a.visitId) await tx.visit.update({ where: { id: a.visitId }, data: { status: "CLOSED", closedAt: new Date() } });
+    if (a.visitId) {
+      await tx.visit.update({ where: { id: a.visitId }, data: { status: "CLOSED", closedAt: new Date() } });
+      await syncAppointmentFromVisit(tx, actor.userId, a.visitId, "COMPLETED", "Sortie d'hospitalisation");
+    }
     await addTimelineEntry(tx, { patientId: a.patientId, type: "DISCHARGE", summary: `Sortie${credit ? " (solde couvert par un crédit du Directeur général)" : ""}${notes?.trim() ? ` — ${notes.trim().slice(0, 150)}` : ""}`, refType: "Admission", refId: admissionId, actor, visitId: a.visitId, admissionId, department: "Urgences et hospitalisation" });
     await audit(actor, { action: "DISCHARGE", module: "hospitalization", entityType: "Admission", entityId: admissionId, details: { creditRequestId: credit?.id ?? null } }, tx);
   });
