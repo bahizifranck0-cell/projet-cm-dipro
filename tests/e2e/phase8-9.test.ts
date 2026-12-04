@@ -105,28 +105,34 @@ test("Scénario D — pharmacie : vente directe et consommation patient", async 
     await p.locator("li", { hasText: `L-${tag}` }).first().waitFor();
     await p.getByText("10 unité").first().waitFor();
   });
-  await t.test("boutique : panier et vente, facture transmise à la caisse", async () => {
-    await p.goto(`${BASE}/pharmacie`);
-    await p.getByRole("tab", { name: "Boutique" }).click();
+  await t.test("boutique : panier et vente « à régler à la caisse », facture transmise à la caisse", async () => {
+    await p.goto(`${BASE}/pharmacie/boutique`);
     await p.getByRole("button", { name: `Ajouter ${PRODUCT} au panier` }).click();
-    await p.getByRole("button", { name: `Ajouter un ${PRODUCT}` }).click();
-    await p.getByRole("button", { name: "Enregistrer la vente" }).click();
-    await p.getByRole("status").filter({ hasText: /Vente enregistrée — facture FAC-\d{4}-\d{5}/ }).waitFor();
+    await p.getByRole("button", { name: `Augmenter la quantité de ${PRODUCT}` }).click();
+    await p.getByRole("radio", { name: /À régler à la caisse/ }).check();
+    await p.getByRole("button", { name: "Valider la vente" }).click();
+    await p.waitForURL(/\/pharmacie\/ventes\/.*ok=1/);
+    await p.getByRole("heading", { name: /Vente VTE-\d{4}-\d{5}/ }).waitFor();
     const prod = await db.product.findFirstOrThrow({ where: { name: PRODUCT } });
     assert.equal(prod.quantityOnHand, 8);
     const inv = await db.invoice.findFirstOrThrow({ where: { type: "DIRECT_SALE", sale: { items: { some: { productId: prod.id } } } } });
     assert.equal(inv.status, "ISSUED"); assert.equal(inv.total.toString(), "1");
     assert.deepEqual(await axeViolations(p), []);
   });
-  await t.test("infirmier : consommation pour un patient présent, ajoutée à son compte", async () => {
+  await t.test("infirmier : consommation pour un patient présent, ajoutée à son compte (téléphone)", async () => {
     const n = await openAs(browser, errors, nurse.username, undefined, { width: 390, height: 844 });
     await n.goto(`${BASE}/pharmacie`);
-    await n.getByRole("tab", { name: "Consommation patient" }).click();
-    await n.getByLabel("Patient *").selectOption({ label: `${LAST} Eric — P-${tag}` });
-    await n.getByLabel("Produit *").selectOption({ label: `${PRODUCT} (8 en stock)` });
-    await n.getByLabel("Quantité *").fill("6");
-    await n.getByRole("button", { name: "Enregistrer la sortie" }).click();
-    await n.getByRole("status").filter({ hasText: "Sortie enregistrée et ajoutée au compte du patient." }).waitFor();
+    await n.waitForURL(/\/pharmacie\/(ordonnances|boutique)/);
+    await n.goto(`${BASE}/pharmacie/boutique`);
+    await n.getByRole("button", { name: `Ajouter ${PRODUCT} au panier` }).click();
+    await n.getByRole("spinbutton", { name: `Quantité de ${PRODUCT}` }).fill("6");
+    await n.getByLabel(/Rechercher le patient/).fill(LAST);
+    await n.getByRole("button", { name: new RegExp(`${LAST} Eric`, "i") }).click();
+    assert.equal(await n.getByRole("radio", { name: /Payer maintenant/ }).count(), 0, "l'infirmier n'encaisse pas");
+    await n.getByRole("radio", { name: /Au compte du patient/ }).check();
+    await n.getByRole("button", { name: "Valider la vente" }).click();
+    await n.waitForURL(/\/pharmacie\/ventes\//);
+    await n.getByText(/Ajoutée au compte du patient/).waitFor();
     assert.ok(await overflowPx(n) <= 0);
     await n.screenshot({ path: path.join(SHOTS, "p9-telephone-consommation.png"), fullPage: true });
     const prod = await db.product.findFirstOrThrow({ where: { name: PRODUCT } });
@@ -136,9 +142,8 @@ test("Scénario D — pharmacie : vente directe et consommation patient", async 
     assert.ok(await db.notification.findFirst({ where: { recipientUserId: pharm.userId, type: "LOW_STOCK", entityId: prod.id } }), "alerte de stock bas");
   });
   await t.test("historique complet du produit", async () => {
-    await p.goto(`${BASE}/pharmacie`);
-    await p.getByRole("tab", { name: /Stock/ }).click();
-    await p.getByRole("link", { name: PRODUCT }).click();
+    await p.goto(`${BASE}/pharmacie/stock`);
+    await p.getByRole("link", { name: PRODUCT }).first().click();
     for (const txt of ["Entrée", "Vente", `Consommation patient — ${LAST} Eric`]) await p.getByText(txt, { exact: false }).first().waitFor();
     await p.getByText("Stock bas").or(p.getByText("2 unité")).first().waitFor();
   });

@@ -1,82 +1,12 @@
 "use client";
-import { useMemo, useState } from "react";
-import { Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Plus } from "lucide-react";
 import { useActionToast } from "@/components/ui/toast";
-import { cancelPrescriptionAction, consumeAction, createProductAction, dispenseAction, reverseAction, saleAction, stockAction, toggleProductAction, updateProductAction } from "@/app/(app)/pharmacie/actions";
+import { cancelPrescriptionAction, createProductAction, dispenseAction, reverseAction, stockAction, toggleProductAction, updateProductAction } from "@/app/(app)/pharmacie/actions";
 import { Dialog } from "@/components/ui/dialog";
 import { Button, SubmitButton } from "@/components/ui/button";
 import { ConfirmSubmit } from "@/components/ui/confirm";
 import { Field, FormMessage, Input, Select, Textarea } from "@/components/ui/form";
-
-type P = { id: string; name: string; price: string; currency: string; quantityOnHand: number; minStockLevel: number; unit: string; hasPhoto: boolean };
-const fmt = (n: number, c: string) => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${c}`;
-
-export function Shop({ products, canSell }: { products: P[]; canSell: boolean }) {
-  const [cart, setCart] = useState<Record<string, number>>({});
-  const [state, action] = useActionToast(async (s, fd) => { const r = await saleAction(s, fd); if (r?.ok) setCart({}); return r; });
-  const lines = Object.entries(cart).map(([id, q]) => ({ p: products.find((x) => x.id === id)!, q })).filter((l) => l.p);
-  const totals = useMemo(() => lines.reduce<Record<string, number>>((t, l) => ((t[l.p.currency] = (t[l.p.currency] ?? 0) + Number(l.p.price) * l.q), t), {}), [lines]);
-  const set = (id: string, q: number) => setCart((c) => { const n = { ...c }; if (q <= 0) delete n[id]; else n[id] = q; return n; });
-  return (
-    <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
-      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {products.map((p) => {
-          const low = p.quantityOnHand <= p.minStockLevel, inCart = cart[p.id] ?? 0;
-          return (<li key={p.id} className="glass flex flex-col overflow-hidden rounded-2xl">
-            <div className="flex h-32 items-center justify-center bg-white/5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {p.hasPhoto ? <img src={`/fichiers/produits/${p.id}/photo`} alt={p.name} className="h-full w-full object-cover" /> : <span className="text-sm text-muted">Pas de photo</span>}
-            </div>
-            <div className="flex flex-1 flex-col gap-2 p-4">
-              <p className="font-semibold">{p.name}</p>
-              <p className="text-lg font-semibold">{fmt(Number(p.price), p.currency)} <span className="text-xs font-normal text-muted">/ {p.unit}</span></p>
-              <p className={`text-sm ${p.quantityOnHand === 0 ? "text-danger" : low ? "text-[#ffe7b3]" : "text-muted"}`}>{p.quantityOnHand === 0 ? "Rupture de stock" : `${p.quantityOnHand} en stock${low ? " — stock bas" : ""}`}</p>
-              {canSell && p.quantityOnHand > 0 && (
-                <div className="mt-auto flex items-center gap-2">
-                  {inCart ? <>
-                    <Button variant="secondary" onClick={() => set(p.id, inCart - 1)} aria-label={`Retirer un ${p.name}`}><Minus className="size-4" /></Button>
-                    <span className="min-w-8 text-center font-semibold" aria-live="polite">{inCart}</span>
-                    <Button variant="secondary" disabled={inCart >= p.quantityOnHand} onClick={() => set(p.id, inCart + 1)} aria-label={`Ajouter un ${p.name}`}><Plus className="size-4" /></Button>
-                  </> : <Button variant="secondary" onClick={() => set(p.id, 1)} aria-label={`Ajouter ${p.name} au panier`}><ShoppingCart className="size-4" />Ajouter</Button>}
-                </div>
-              )}
-            </div>
-          </li>);
-        })}
-      </ul>
-      {canSell && (
-        <aside className="glass h-fit rounded-2xl p-4 xl:sticky xl:top-6" aria-label="Panier">
-          <h2 className="mb-3 flex items-center gap-2 font-semibold"><ShoppingCart className="size-5" />Panier</h2>
-          {lines.length === 0 ? <p className="text-sm text-muted">Panier vide.</p> : (
-            <form action={action} className="space-y-3">
-              <ul className="space-y-2 text-sm">{lines.map((l) => <li key={l.p.id} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate">{l.q} × {l.p.name}</span><span className="flex items-center gap-1">{fmt(Number(l.p.price) * l.q, l.p.currency)}
-                  <button type="button" onClick={() => set(l.p.id, 0)} aria-label={`Retirer ${l.p.name}`} className="rounded p-1 text-muted hover:text-ink"><Trash2 className="size-4" /></button></span>
-                <input type="hidden" name="productId" value={l.p.id} /><input type="hidden" name="quantity" value={l.q} /></li>)}</ul>
-              <p className="border-t border-white/15 pt-2 text-right font-semibold">{Object.entries(totals).map(([c, t]) => fmt(t, c)).join(" + ")}</p>
-              {Object.keys(totals).length > 1 && <p className="text-xs text-[#ffe7b3]">Le panier mélange USD et CDF : faites une vente par devise.</p>}
-              <Field label="Client (facultatif)" name="customerName" state={state}><Input name="customerName" state={state} /></Field>
-              <FormMessage state={state} />
-              <SubmitButton className="w-full">Enregistrer la vente</SubmitButton>
-              <p className="text-xs text-muted">La facture est transmise à la caisse ; le paiement y est enregistré à réception de l&apos;argent.</p>
-            </form>
-          )}
-        </aside>
-      )}
-    </div>
-  );
-}
-
-export function ConsumeForm({ patients, products }: { patients: { id: string; name: string }[]; products: { id: string; name: string }[] }) {
-  const [state, action] = useActionToast(consumeAction);
-  return (<form action={action} key={state?.ok ? String(Math.random()) : "consume"} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
-    <Field label="Patient *" name="patientId" state={state} hint={patients.length ? undefined : "Aucun patient présent."}><Select name="patientId" required defaultValue="" state={state}><option value="">Choisir…</option>{patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
-    <Field label="Produit *" name="productId" state={state}><Select name="productId" required defaultValue="" state={state}><option value="">Choisir…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
-    <Field label="Quantité *" name="quantity" state={state}><Input name="quantity" type="number" min={1} defaultValue={1} required state={state} /></Field>
-    <SubmitButton>Enregistrer la sortie</SubmitButton>
-    <div className="sm:col-span-2 lg:col-span-4"><FormMessage state={state} /></div>
-  </form>);
-}
 
 type Init = { name?: string; description?: string | null; unit?: string; price?: string; currency?: string; minStockLevel?: number; shopVisible?: boolean };
 export function ProductForm({ id, initial = {} }: { id?: string; initial?: Init }) {
@@ -144,9 +74,15 @@ export function ToggleProduct({ id, active }: { id: string; active: boolean }) {
 }
 
 type RxItem = { id: string; medication: string; detail: string; quantity: number | null; dispensedQty: number; productId: string | null };
-/** Délivrance d'une ordonnance : produit et quantité par ligne, encaissement immédiat à la petite caisse pharmacie. */
-export function DispenseForm({ id, items, products, allergies, canCash }: { id: string; items: RxItem[]; products: { id: string; name: string; stock: number }[]; allergies: string[]; canCash: boolean }) {
-  const [state, action] = useActionToast(dispenseAction.bind(null, id));
+type DMode = "CASH" | "CREDIT" | "ACCOUNT" | "INVOICE";
+const DMODES: Record<DMode, string> = { CASH: "Payer maintenant (petite caisse pharmacie)", CREDIT: "Crédit (approbation du Directeur général)", ACCOUNT: "Au compte du patient", INVOICE: "À régler à la caisse" };
+/** Délivrance d'une ordonnance (totale ou partielle) : produit et quantité par ligne, puis mode de paiement. */
+export function DispenseForm({ id, items, products, allergies, canCash, canCredit, methods }: { id: string; items: RxItem[]; products: { id: string; name: string; stock: number }[]; allergies: string[]; canCash: boolean; canCredit: boolean; methods: { code: string; name: string }[] }) {
+  const [key, setKey] = useState(() => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`));
+  const [state, action] = useActionToast(async (s, fd) => { const r = await dispenseAction(id, s, fd); if (r?.ok) setKey(crypto.randomUUID()); return r; });
+  const modes: DMode[] = [...(canCash ? ["CASH" as const] : []), ...(canCredit ? ["CREDIT" as const] : []), "ACCOUNT", "INVOICE"];
+  const [mode, setMode] = useState<DMode>(modes[0]);
+  const [method, setMethod] = useState("CASH");
   const guess = (m: string) => products.find((p) => p.name.toLowerCase().includes(m.toLowerCase().split(" ")[0]))?.id ?? "";
   return (<form action={action} className="space-y-3">
     {items.map((it) => {
@@ -154,15 +90,22 @@ export function DispenseForm({ id, items, products, allergies, canCash }: { id: 
       return (<fieldset key={it.id} className="grid gap-2 rounded-xl border border-white/12 bg-white/5 p-3 sm:grid-cols-[1fr_1fr_110px]" disabled={left === 0}>
         <legend className="sr-only">{it.medication}</legend>
         <input type="hidden" name="itemId" value={it.id} />
-        <div className="text-sm"><p className="font-semibold">{it.medication}</p><p className="text-muted">{it.detail}{it.quantity ? ` · ${it.dispensedQty}/${it.quantity} délivré(s)` : it.dispensedQty ? ` · ${it.dispensedQty} délivré(s)` : ""}</p></div>
+        <div className="text-sm"><p className="font-semibold">{it.medication}</p><p className="text-muted">{it.detail || "Pas de posologie"}</p>
+          <p className="text-muted">{it.quantity ? `Prescrit : ${it.quantity} · délivré : ${it.dispensedQty}${left ? ` · reste : ${left}` : " · complet"}` : it.dispensedQty ? `${it.dispensedQty} délivré(s)` : "Quantité non précisée"}</p></div>
         <Field label="Produit délivré" name={`product_${it.id}`} state={state}><Select name={`product_${it.id}`} defaultValue={it.productId ?? guess(it.medication)} state={state}><option value="">Choisir…</option>{products.map((p) => <option key={p.id} value={p.id} disabled={p.stock === 0}>{p.name} ({p.stock})</option>)}</Select></Field>
         <Field label="Quantité" name={`qty_${it.id}`} state={state}><Input name={`qty_${it.id}`} type="number" min={0} defaultValue={left ?? (it.dispensedQty ? 0 : 1)} state={state} /></Field>
       </fieldset>);
     })}
     {allergies.length > 0 && <label className="flex items-start gap-2 rounded-xl border border-danger/50 bg-danger/10 p-3 text-sm"><input type="checkbox" name="allergyOverride" className="mt-0.5 size-4" /><span>Allergies connues : <strong>{allergies.join(", ")}</strong>. Je confirme la délivrance malgré l&apos;alerte (si le système en signale une).</span></label>}
-    {canCash && <label className="inline-flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="pay" defaultChecked className="size-4" />Encaisser maintenant (petite caisse pharmacie)</label>}
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Paiement" name="mode" state={state}><Select name="mode" value={mode} onChange={(e) => setMode(e.target.value as DMode)} state={state}>{modes.map((m) => <option key={m} value={m}>{DMODES[m]}</option>)}</Select></Field>
+      {mode === "CASH" && <Field label="Moyen de paiement" name="methodCode" state={state}><Select name="methodCode" value={method} onChange={(e) => setMethod(e.target.value)} state={state}>{methods.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}</Select></Field>}
+      {mode === "CASH" && method !== "CASH" && <Field label={`Référence${method === "MOBILE" ? " *" : ""}`} name="reference" state={state}><Input name="reference" required={method === "MOBILE"} state={state} /></Field>}
+      {mode === "CREDIT" && <div className="sm:col-span-2"><Field label="Motif du crédit *" name="creditReason" state={state}><Textarea name="creditReason" required rows={2} state={state} /></Field></div>}
+    </div>
+    <input type="hidden" name="requestKey" value={key} />
     <FormMessage state={state} />
-    <div className="flex flex-wrap justify-end gap-2"><SubmitButton>Délivrer</SubmitButton></div>
+    <div className="flex flex-wrap justify-end gap-2"><SubmitButton pendingLabel="Délivrance…">Délivrer</SubmitButton></div>
   </form>);
 }
 

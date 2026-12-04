@@ -21,7 +21,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const edit = can(actor, "pharmacy", "update");
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
   return (<div className="space-y-5">
-    <Link href="/pharmacie" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />Pharmacie</Link>
+    <Link href="/pharmacie/stock" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />Stock de la pharmacie</Link>
     {sp.cree && <Alert tone="success">Produit créé. Ajoutez maintenant le stock reçu.</Alert>}
     <PageHeader title={p.name} subtitle={`${p.sku} · ${p.price.toString()} ${p.currency} / ${p.unit}`} actions={!p.active && <Badge tone="red">Retiré</Badge>} />
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">

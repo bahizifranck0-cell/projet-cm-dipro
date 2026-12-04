@@ -13,6 +13,7 @@ import { orientationOptions } from "@/server/services/lookups";
 import { Alert, Badge, Card, EmptyState } from "@/components/ui/card";
 import { Tabs } from "@/components/ui/tabs";
 import { buttonClass } from "@/components/ui/button-class";
+import { canSell } from "@/server/services/pharmacy";
 import { ArrivalButton } from "@/components/patients/visit-dialogs";
 import { fmtDateTime } from "@/lib/labels";
 import { patientConsultations } from "@/server/services/consultations";
@@ -133,6 +134,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
             {opts && can(actor, "appointments", "create") && <NewAppointment patientId={p.id} patientName={displayName(p)} doctors={opts.doctors} specialties={specs.map((x) => ({ id: x.id, name: x.name }))} defaultDoctorId={actor.employeeId} />}
             {beds && <AdmitButton patientId={p.id} beds={beds} label="Admission" />}
             {activeAdmission && can(actor, "hospitalization", "view") && <Link href={`/hospitalisation/${activeAdmission.id}`} className={buttonClass("secondary")}>Voir l'hospitalisation</Link>}
+            {canSell(actor) && !p.archivedAt && <Link href={`/pharmacie/boutique?patient=${p.id}${activeAdmission ? `&admission=${activeAdmission.id}&origine=${activeAdmission.type === "EMERGENCY" ? "urgences" : "hospitalisation"}` : ""}`} className={buttonClass("secondary")}>Boutique & Consommation</Link>}
             {can(actor, "patients", "update") && <Link href={`/patients/${p.id}/modifier`} className={buttonClass("secondary")}><Pencil className="size-4" />Modifier</Link>}
             {can(actor, "patients", "update") && !p.archivedAt && !open && <ArchiveForm patientId={p.id} />}
           </div>

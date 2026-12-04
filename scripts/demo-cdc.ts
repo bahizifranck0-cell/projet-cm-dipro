@@ -37,7 +37,7 @@ import { createPdf, paragraph } from "../src/server/pdf";
 
 const RealDate = globalThis.Date;
 const NOW = new Date().getTime(); // heure réelle au lancement : toutes les dates simulées s'y rapportent
-const MARK = "demo.cdc13.v4", LOCK = "demo.cdc13.verrou";
+const MARK = "demo.cdc13.v5", LOCK = "demo.cdc13.verrou";
 const DAYS = 90;
 
 // Générateur pseudo-aléatoire déterministe : la même démo à chaque construction.
@@ -337,7 +337,8 @@ async function generate(log: (m: string) => void) {
       await hosp.discharge(hp, st.admissionId, "Amélioration clinique — sortie autorisée").catch(() => undefined);
     }
     // Vente au comptoir de temps en temps
-    if (rnd() < 0.5) { setDemoClock(dayAt(d, 14, 20)); const s = await ph.directSale(pharm, [{ productId: prod["Paracétamol 500 mg (cp)"], quantity: 10 }, { productId: prod[pick(["SRO — sachet", "Ibuprofène 400 mg (cp)", "Zinc 20 mg (cp)"])], quantity: 4 }], "Client de passage (fictif)").catch(() => null); if (s) await billing.recordPayment(pharm, s.invoice.id, { amount: s.invoice.total.toString(), currency: "USD" }); }
+    // Boutique : vente payée comptant (une seule transaction, inscrite d'office dans la petite caisse pharmacie)
+    if (rnd() < 0.5) { setDemoClock(dayAt(d, 14, 20)); await ph.checkout(pharm, { lines: [{ productId: prod["Paracétamol 500 mg (cp)"], quantity: 10 }, { productId: prod[pick(["SRO — sachet", "Ibuprofène 400 mg (cp)", "Zinc 20 mg (cp)"])], quantity: 4 }], client: "NEW", customerName: "Client de passage (fictif)", mode: "CASH", requestKey: `demo-vte-${d}` }).catch(() => null); }
     // Le soir : versements des petites caisses, réception par la grande caisse, dépenses du mois
     setDemoClock(dayAt(d, 17, 30));
     for (const c of ["USD", "CDF"] as const) await closeWithTransfer(recep, "RECEPTION", c);
@@ -412,6 +413,15 @@ async function generate(log: (m: string) => void) {
     await hosp.updateStayCharge(hp, debtor.admissionId);
     const inv = await billing.createPatientInvoice(caisse, pids[debtor.patient], "USD").catch(() => null);
     if (inv) await billing.requestCredit(caisse, inv.id, "Patient sans ressources, famille absente (démonstration)");
+  }
+  // Boutique & Consommation aujourd'hui : consommation depuis la maternité (au compte), vente à crédit en attente du DG
+  {
+    const mat = await db.admission.findFirst({ where: { status: "ACTIVE", type: "MATERNITY" } });
+    if (mat) await ph.checkout(hp, { lines: [{ productId: prod["Paracétamol 500 mg (cp)"], quantity: 6 }], client: "PATIENT", patientId: mat.patientId, admissionId: mat.id, mode: "ACCOUNT", channel: "HOSPITALISATION", requestKey: "demo-conso-mat", allergyOverride: true }).catch(() => undefined);
+    const who = pids.find((x) => x);
+    if (who) { setDemoClock(dayAt(0, 9, 15)); await ph.checkout(pharm, { lines: [{ productId: prod["SRO — sachet"], quantity: 5 }], client: "PATIENT", patientId: who, mode: "CREDIT", creditReason: "Patient sans argent ce jour, paiement promis vendredi (démonstration)", requestKey: "demo-credit-ph", allergyOverride: true }).catch(() => undefined); }
+    setDemoClock(dayAt(0, 9, 40));
+    await ph.checkout(pharm, { lines: [{ productId: prod["Ibuprofène 400 mg (cp)"], quantity: 8 }], client: "NEW", mode: "CASH", requestKey: "demo-vte-today" }).catch(() => undefined);
   }
   // Rendez-vous des prochains jours
   for (const [j, i] of pids.map((_, x) => x).filter((x) => pids[x]).slice(0, 5).entries()) {

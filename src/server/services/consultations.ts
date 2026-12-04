@@ -194,7 +194,7 @@ export async function signConsultation(actor: Actor, id: string, opts: { closeVi
     for (const pr of await tx.prescription.findMany({ where: { consultationId: id }, include: { _count: { select: { items: true } } } })) {
       await addTimelineEntry(tx, { ...base, type: "PRESCRIPTION", refType: "Prescription", refId: pr.id, summary: `Ordonnance : ${pr._count.items} médicament${pr._count.items > 1 ? "s" : ""} — Dr ${actor.displayName}` });
       // §7 : notification « nouvelle ordonnance » à la pharmacie, dès la signature
-      await notifyPermission("pharmacy", "create", { module: "pharmacy", type: "PRESCRIPTION", title: "Nouvelle ordonnance à délivrer", body: `${pr._count.items} médicament${pr._count.items > 1 ? "s" : ""} — Dr ${actor.displayName}`, entityType: "Prescription", entityId: pr.id, link: "/pharmacie?onglet=ordonnances", dedupeKey: `rx:${pr.id}` }, tx, actor.userId);
+      await notifyPermission("pharmacy", "create", { module: "pharmacy", type: "PRESCRIPTION", title: "Nouvelle ordonnance à délivrer", body: `${pr._count.items} médicament${pr._count.items > 1 ? "s" : ""} — Dr ${actor.displayName}`, entityType: "Prescription", entityId: pr.id, link: "/pharmacie/ordonnances", dedupeKey: `rx:${pr.id}` }, tx, actor.userId);
     }
     if (visit.status === "IN_CONSULTATION") { // (un passage « ADMITTED » reste ouvert jusqu'à la sortie)
       if (referral) {

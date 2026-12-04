@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ShoppingCart } from "lucide-react";
+import { buttonClass } from "@/components/ui/button-class";
+import { canSell } from "@/server/services/pharmacy";
 import { requirePage } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
 import { ADMISSION_TYPE, getAdmission, MATERNITY_CONTEXTS, stayNights } from "@/server/services/hospitalization";
@@ -83,7 +85,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       <Link href="/hospitalisation" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />Urgences et hospitalisation</Link>
       {sp.admis && <Alert tone="success">Admission enregistrée. Le service a été notifié.</Alert>}
       <PageHeader title={displayName(a.patient)} subtitle={`${a.patient.patientNumber}${age !== null ? ` · ${age} ans` : ""} · admis le ${fmtDateTime(a.admittedAt)}${a.decidedByDoctor ? ` · décidé par Dr ${a.decidedByDoctor.lastName.toUpperCase()}` : ""}`}
-        actions={<><Badge tone={a.type === "EMERGENCY" ? "red" : a.type === "MATERNITY" ? "amber" : "blue"}>{ADMISSION_TYPE[a.type]}</Badge>{active ? <Badge tone="green">Présent</Badge> : <Badge>Sorti le {fmtDateTime(a.dischargedAt)}</Badge>}</>} />
+        actions={<>{active && canSell(actor) && <Link href={`/pharmacie/boutique?patient=${a.patientId}&admission=${a.id}&origine=${a.type === "EMERGENCY" ? "urgences" : "hospitalisation"}`} className={buttonClass()}><ShoppingCart className="size-4" aria-hidden />Boutique & Consommation</Link>}<Badge tone={a.type === "EMERGENCY" ? "red" : a.type === "MATERNITY" ? "amber" : "blue"}>{ADMISSION_TYPE[a.type]}</Badge>{active ? <Badge tone="green">Présent</Badge> : <Badge>Sorti le {fmtDateTime(a.dischargedAt)}</Badge>}</>} />
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p>{current ? <>Lit actuel : <strong>{current.bed.room.code} · lit {current.bed.code}</strong> <span className="text-muted">({current.bed.room.category})</span></> : active ? <span className="text-[#ffe7b3]">Aucun lit attribué.</span> : "Séjour terminé."}</p>

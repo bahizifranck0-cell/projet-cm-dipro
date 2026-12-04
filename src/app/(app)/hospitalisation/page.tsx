@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { BedDouble, Baby, Siren, Settings2 } from "lucide-react";
+import { BedDouble, Baby, Siren, Settings2, ShoppingCart } from "lucide-react";
+import { canSell } from "@/server/services/pharmacy";
 import { requirePage } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
 import { ADMISSION_TYPE, bedBoard, hospitalStats, listAdmissions } from "@/server/services/hospitalization";
@@ -18,7 +19,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   return (
     <>
       <PageHeader title="Urgences et hospitalisation" subtitle="Un seul service : urgences, hospitalisation et maternité"
-        actions={can(actor, "hospitalization", "create") && <Link href="/hospitalisation/chambres" className={buttonClass("secondary")}><Settings2 className="size-4" />Chambres et lits</Link>} />
+        actions={<div className="flex flex-wrap gap-2">
+          {canSell(actor) && <Link href="/pharmacie/boutique?origine=urgences" className={buttonClass()}><ShoppingCart className="size-4" aria-hidden />Boutique & Consommation</Link>}
+          {can(actor, "hospitalization", "create") && <Link href="/hospitalisation/chambres" className={buttonClass("secondary")}><Settings2 className="size-4" />Chambres et lits</Link>}
+        </div>} />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Urgences en cours" value={stats.byType.EMERGENCY ?? 0} tone="red" icon={<Siren className="size-4" />} />
         <StatCard label="Hospitalisés" value={stats.byType.HOSPITALIZATION ?? 0} icon={<BedDouble className="size-4" />} />

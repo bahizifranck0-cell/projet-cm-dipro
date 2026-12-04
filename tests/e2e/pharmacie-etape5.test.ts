@@ -61,16 +61,19 @@ test("Étape 5 — ordonnance, pharmacie, délivrance par lot", async (t) => {
     await p.getByRole("button", { name: "Ouvrir la caisse" }).click();
     await p.getByRole("dialog").getByRole("button", { name: "Ouvrir" }).click();
     await p.getByRole("status").filter({ hasText: "Petite caisse pharmacie : session USD ouverte." }).waitFor();
-    await p.goto(`${BASE}/pharmacie`);
+    await p.goto(`${BASE}/pharmacie/stock`);
     await p.getByText("Lots à surveiller (péremption sous 30 jours)").waitFor();
     await p.getByText(new RegExp(`lot AM-${tag}, 20 unité`)).waitFor();
+    await p.goto(`${BASE}/pharmacie`);
+    await p.waitForURL(/\/pharmacie\/ordonnances/);
     // deux ordonnances : l'aspirine (prescrite malgré l'allergie, non délivrée ici) et l'amoxicilline
     const card = p.getByRole("listitem").filter({ hasText: LAST }).filter({ has: p.getByRole("group", { name: AMOX }) }).first();
     await card.getByText("Allergie : Aspirine").waitFor();
     const amox = card.getByRole("group", { name: AMOX });
     assert.equal(await amox.getByLabel("Quantité").inputValue(), "4");
+    assert.equal(await card.getByRole("combobox", { name: /^Paiement/ }).inputValue(), "CASH", "la pharmacie encaisse par défaut");
     await card.getByRole("button", { name: "Délivrer" }).click();
-    await p.getByRole("status").filter({ hasText: /Ordonnance délivrée — facture FAC-.*, payée \(reçu REC-/ }).waitFor();
+    await p.getByRole("status").filter({ hasText: /Ordonnance délivrée — VTE-\d{4}-\d{5} : payé, reçu REC-.* \(petite caisse pharmacie\)/ }).waitFor();
     assert.deepEqual(await axeViolations(p), []);
     const prod = await db.product.findFirstOrThrow({ where: { name: AMOX }, include: { lots: true } });
     assert.equal(prod.quantityOnHand, 16); assert.equal(prod.lots[0].quantityOnHand, 16);
@@ -79,8 +82,8 @@ test("Étape 5 — ordonnance, pharmacie, délivrance par lot", async (t) => {
   });
   await t.test("téléphone : file de la pharmacie sans débordement", async () => {
     const m = await openAs(browser, errors, pharm.username, undefined, { width: 390, height: 844 });
-    await m.goto(`${BASE}/pharmacie`);
-    await m.getByRole("tab", { name: /Ordonnances/ }).waitFor();
+    await m.goto(`${BASE}/pharmacie/ordonnances?statut=all`);
+    await m.getByRole("navigation", { name: "Espaces de la pharmacie" }).getByRole("link", { name: /Ordonnances/ }).waitFor();
     assert.ok((await overflowPx(m)) <= 0);
     assert.deepEqual(await axeViolations(m), []);
   });

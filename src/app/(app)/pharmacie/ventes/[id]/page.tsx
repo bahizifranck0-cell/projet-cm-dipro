@@ -12,7 +12,7 @@ import { Alert, Badge, Card, PageHeader } from "@/components/ui/card";
 import { buttonClass } from "@/components/ui/button-class";
 
 export const metadata = { title: "Vente" };
-const CREDIT = { PENDING: "En attente d'approbation", APPROVED: "Approuvé — dette enregistrée", REJECTED: "Refusé — à régler à la caisse" } as const;
+const CREDIT = { PENDING: "En attente d'approbation", APPROVED: "Approuvé — dette enregistrée", REJECTED: "Refusé — à régler à la caisse", CANCELLED: "Annulé" } as const;
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string }> }) {
   const actor = await requireActor();
@@ -43,7 +43,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         : `Facture ${inv?.number ?? ""} transmise à la caisse.`} Stock et historique du patient sont à jour.</Alert></div>}
 
     <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
-      <Card>
+      <Card className="min-w-0">
         <h2 className="mb-3 text-lg font-semibold">Produits</h2>
         <div tabIndex={0} role="region" aria-label="Produits de la vente" className="relative overflow-x-auto">
           <table className="w-full min-w-[420px] text-sm">
@@ -54,7 +54,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           </table>
         </div>
       </Card>
-      <Card>
+      <Card className="min-w-0">
         <h2 className="mb-3 flex flex-wrap items-center gap-2 text-lg font-semibold">Paiement <Badge tone={s.paymentMode === "CASH" ? "green" : s.paymentMode === "CREDIT" ? "amber" : "blue"}>{mode}</Badge></h2>
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
           <div><dt className="text-muted">Référence</dt><dd className="font-medium">{s.number}</dd></div>

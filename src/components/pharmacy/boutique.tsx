@@ -28,7 +28,7 @@ export function Boutique({ products, present, initialPatient, channel, admission
   const ids = useId();
   const [q, setQ] = useState("");
   const [cart, setCart] = useState<Record<string, number>>({});
-  const [client, setClient] = useState<"PATIENT" | "NEW">(initialPatient ? "PATIENT" : channel === "PHARMACIE" ? "NEW" : "PATIENT");
+  const [client, setClient] = useState<"PATIENT" | "NEW">(initialPatient || channel !== "PHARMACIE" || !canCash ? "PATIENT" : "NEW");
   const [patient, setPatient] = useState<BoutiquePatient | null>(initialPatient);
   const [mode, setMode] = useState<Mode>(initialPatient && channel !== "PHARMACIE" ? "ACCOUNT" : canCash ? "CASH" : initialPatient ? "ACCOUNT" : "INVOICE");
   const [method, setMethod] = useState("CASH");
@@ -74,7 +74,7 @@ export function Boutique({ products, present, initialPatient, channel, admission
                   <div className="mt-auto pt-1">
                     {p.stock > 0 && !off && (inCart
                       ? <span className="text-xs text-brand-100">{inCart} dans le panier</span>
-                      : <Button variant="secondary" className="!min-h-9" onClick={() => set(p.id, 1)} aria-label={`Ajouter ${p.name} au panier`}><Plus className="size-4" />Ajouter</Button>)}
+                      : <Button type="button" variant="secondary" className="!min-h-9" onClick={() => set(p.id, 1)} aria-label={`Ajouter ${p.name} au panier`}><Plus className="size-4" />Ajouter</Button>)}
                   </div>
                 </div>
               </li>);
@@ -93,9 +93,9 @@ export function Boutique({ products, present, initialPatient, channel, admission
                   <button type="button" onClick={() => set(l.p.id, 0)} aria-label={`Retirer ${l.p.name} du panier`} className="rounded p-1 text-muted hover:text-ink"><Trash2 className="size-4" /></button></div>
                 <div className="mt-1.5 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1">
-                    <Button variant="secondary" className="!min-h-9 !px-2" onClick={() => set(l.p.id, l.n - 1)} aria-label={`Diminuer la quantité de ${l.p.name}`}><Minus className="size-4" /></Button>
-                    <input type="number" min={1} max={l.p.stock} value={l.n} onChange={(e) => set(l.p.id, Number(e.target.value) || 0)} aria-label={`Quantité de ${l.p.name}`} className="field !min-h-9 w-16 text-center tabular-nums" />
-                    <Button variant="secondary" className="!min-h-9 !px-2" disabled={l.n >= l.p.stock} onClick={() => set(l.p.id, l.n + 1)} aria-label={`Augmenter la quantité de ${l.p.name}`}><Plus className="size-4" /></Button>
+                    <Button type="button" variant="secondary" className="!min-h-9 !px-2" onClick={() => set(l.p.id, l.n - 1)} aria-label={`Diminuer la quantité de ${l.p.name}`}><Minus className="size-4" /></Button>
+                    <input type="number" min={1} max={l.p.stock} value={l.n} onChange={(e) => set(l.p.id, Math.max(1, Math.floor(Number(e.target.value)) || 1))} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} aria-label={`Quantité de ${l.p.name}`} className="field !min-h-9 w-16 text-center tabular-nums" />
+                    <Button type="button" variant="secondary" className="!min-h-9 !px-2" disabled={l.n >= l.p.stock} onClick={() => set(l.p.id, l.n + 1)} aria-label={`Augmenter la quantité de ${l.p.name}`}><Plus className="size-4" /></Button>
                   </span>
                   <span className="text-right tabular-nums"><span className="block text-xs text-muted">{l.n} × {fmt(Number(l.p.price), l.p.currency)}</span><span className="font-semibold" aria-label={`Sous-total ${l.p.name}`}>{fmt(Number(l.p.price) * l.n, l.p.currency)}</span></span>
                 </div>
@@ -173,14 +173,14 @@ function PatientPicker({ patient, onPick, present }: { patient: BoutiquePatient 
   if (patient) return (
     <div className="flex items-center justify-between gap-2 rounded-xl border border-brand-300/60 bg-brand-500/10 p-2.5 text-sm" aria-live="polite">
       <span className="min-w-0"><span className="block font-semibold">{patient.name}</span><span className="text-muted">{patient.number}{patient.admission && " · séjour en cours"}</span></span>
-      <Button variant="ghost" className="!min-h-9" onClick={() => onPick(null)} aria-label="Changer de patient"><X className="size-4" />Changer</Button>
+      <Button type="button" variant="ghost" className="!min-h-9" onClick={() => onPick(null)} aria-label="Changer de patient"><X className="size-4" />Changer</Button>
     </div>
   );
   const list = found ?? present;
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="block text-sm">Rechercher le patient (nom, numéro ou téléphone)</label>
-      <input id={id} type="search" value={q} onChange={(e) => setQ(e.target.value)} className="field w-full" autoComplete="off" placeholder="Ex. : KASONGO ou P-2026-…" />
+      <input id={id} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} className="field w-full" autoComplete="off" placeholder="Ex. : KASONGO ou P-2026-…" />
       <p className="text-xs text-muted" aria-live="polite">{pending ? "Recherche…" : found ? `${found.length} résultat${found.length > 1 ? "s" : ""}` : present.length ? "Patients présents :" : "Tapez au moins deux lettres."}</p>
       {list.length > 0 && <ul className="max-h-56 space-y-1 overflow-y-auto" aria-label="Patients">{list.map((p) => (
         <li key={p.id}><button type="button" onClick={() => onPick(p)} className="w-full rounded-lg border border-white/12 px-2.5 py-2 text-left text-sm hover:bg-white/8">
