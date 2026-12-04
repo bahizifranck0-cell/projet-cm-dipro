@@ -1721,6 +1721,7 @@ model Debt {
   approvedById    String
   createdAt       DateTime   @default(now())
   settledAt       DateTime?
+  dueDate         DateTime? // échéance de remboursement fixée à l'approbation (Crédits & Dettes)
 
   patient       Patient       @relation(fields: [patientId], references: [id])
   invoice       Invoice       @relation(fields: [invoiceId], references: [id])
@@ -1732,6 +1733,7 @@ model Debt {
   origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
 
   @@index([status])
+  @@index([dueDate])
 }
 
 // ─────────────────────────── Finance ───────────────────────────
@@ -1752,25 +1754,26 @@ model ExpenseCategory {
 
 // Dépense de fonctionnement d'un service (jamais une consommation patient).
 model Expense {
-  id              String        @id @default(uuid())
-  number          String        @unique
-  departmentId    String?
-  categoryId      String
-  description     String
-  beneficiary     String? // §8 : bénéficiaire
-  receiptRef      String? // §8 : numéro de pièce justificative
-  sourceRef       String?       @unique // ex. SALAIRES:2026-11:USD (une seule dépense de salaires par mois et devise)
-  cashOperationId String?       @unique // sortie de la grande caisse au paiement
-  amount          Decimal       @db.Decimal(14, 2)
-  currency        Currency
-  status          ExpenseStatus @default(DRAFT)
-  requestedById   String
-  requestedAt     DateTime      @default(now())
-  decidedById     String?
-  decidedAt       DateTime?
-  decisionNote    String?
-  paidAt          DateTime?
-  paidById        String?
+  id                String        @id @default(uuid())
+  number            String        @unique
+  departmentId      String?
+  categoryId        String
+  description       String
+  beneficiary       String? // §8 : bénéficiaire
+  receiptRef        String? // §8 : numéro de pièce justificative
+  receiptDocumentId String? // justificatif déposé (bibliothèque documentaire, dossier Finances › Dépenses)
+  sourceRef         String?       @unique // ex. SALAIRES:2026-11:USD (une seule dépense de salaires par mois et devise)
+  cashOperationId   String?       @unique // sortie de la grande caisse au paiement
+  amount            Decimal       @db.Decimal(14, 2)
+  currency          Currency
+  status            ExpenseStatus @default(DRAFT)
+  requestedById     String
+  requestedAt       DateTime      @default(now())
+  decidedById       String?
+  decidedAt         DateTime?
+  decisionNote      String?
+  paidAt            DateTime?
+  paidById          String?
 
   department Department?     @relation(fields: [departmentId], references: [id])
   category   ExpenseCategory @relation(fields: [categoryId], references: [id])

@@ -1,0 +1,3 @@
+DROP INDEX IF EXISTS "Debt_dueDate_idx";
+ALTER TABLE "Debt" DROP COLUMN IF EXISTS "dueDate";
+ALTER TABLE "Expense" DROP COLUMN IF EXISTS "receiptDocumentId";

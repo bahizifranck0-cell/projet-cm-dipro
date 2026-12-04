@@ -73,8 +73,10 @@ test("Scénarios A et E — facture, paiement partiel, crédit du DG, dette remb
     await g.getByRole("button", { name: "Approuver" }).click();
     await g.getByRole("dialog", { name: "Approuver ce crédit ?" }).getByRole("button", { name: "Approuver" }).click();
     await g.getByRole("status").filter({ hasText: "Crédit approuvé" }).waitFor();
-    await g.getByRole("tab", { name: /Dettes/ }).click();
-    await g.getByText(/reste 3,00 USD/).waitFor();
+    await g.getByRole("tab", { name: /Crédits et dettes approuvés/ }).click();
+    await g.getByText("reste 3,00 USD", { exact: true }).waitFor();
+    await g.getByRole("tab", { name: /Échéances et impayés/ }).click();
+    await g.getByText(/Échéance le /).first().waitFor();
     assert.ok(await overflowPx(g) <= 0);
     await g.screenshot({ path: path.join(SHOTS, "p10-telephone-dg-dettes.png"), fullPage: true });
   });

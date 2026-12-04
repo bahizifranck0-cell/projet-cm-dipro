@@ -151,15 +151,16 @@ export const ACCEPTED_FORMATS = FORMATS.map((f) => `.${f.ext}`).join(",");
 
 export async function importDocument(actor: Actor, input: {
   data: Buffer; fileName: string; title?: string; folder?: string; description?: string; departmentId?: string | null;
-  patientId?: string | null; employeeId?: string | null; allowDuplicate?: boolean;
-}) {
-  assertCan(actor, "documents", "create");
+  patientId?: string | null; employeeId?: string | null; allowDuplicate?: boolean; entityType?: string; entityId?: string;
+}, opts: { trusted?: boolean } = {}) {
+  // trusted : pièce déposée par un autre module qui a déjà vérifié ses propres droits (ex. justificatif de dépense).
+  if (!opts.trusted) assertCan(actor, "documents", "create");
   if (!input.data.length) throw new ValidationError("Le fichier est vide.", "fichier");
   if (input.data.length > MAX_IMPORT_BYTES) throw new ValidationError("Le fichier dépasse 15 Mo.", "fichier");
   const fmt = detectFormat(input.data, input.fileName);
   if (!fmt) throw new ValidationError("Format non reconnu. Formats acceptés : PDF, JPEG, PNG, WebP, Word (.docx), Excel (.xlsx).", "fichier");
   const folder = input.folder && isSubfolder(input.folder) ? input.folder : UNCLASSIFIED;
-  if (!allowedKeys(actor).includes(folder)) throw new ForbiddenError("Vous ne pouvez pas déposer de document dans ce dossier.");
+  if (!opts.trusted && !allowedKeys(actor).includes(folder)) throw new ForbiddenError("Vous ne pouvez pas déposer de document dans ce dossier.");
   const hash = sha(input.data);
   const dup = await db.document.findFirst({ where: { sha256: hash, status: { not: "TRASHED" } }, select: { id: true, number: true, title: true } });
   if (dup && !input.allowDuplicate) throw new ValidationError(`Ce fichier existe déjà : ${dup.number} — ${dup.title}.`, "doublon");
@@ -172,7 +173,7 @@ export async function importDocument(actor: Actor, input: {
     number, type, title, storagePath: rel, mimeType: fmt.mime, sizeBytes: input.data.length, sha256: hash, folder, source: "imported",
     originalName: input.fileName.slice(0, 200), description: input.description?.trim() || null,
     departmentId: input.departmentId || (await originDepartment(actor.userId, db)), patientId: input.patientId || null, employeeId: input.employeeId || null,
-    createdById: actor.userId,
+    entityType: input.entityType, entityId: input.entityId, createdById: actor.userId,
   } });
   await audit(actor, { action: "DOCUMENT_IMPORT", module: "documents", entityType: "Document", entityId: d.id, details: { folder, format: fmt.label, duplicateOf: dup?.number ?? null } });
   return d;

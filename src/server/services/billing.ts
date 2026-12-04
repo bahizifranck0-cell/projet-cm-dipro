@@ -305,7 +305,12 @@ export async function requestCredit(actor: Actor, invoiceId: string, reason: str
   return c;
 }
 
-export async function decideCredit(actor: Actor, creditId: string, approve: boolean, note?: string) {
+export async function decideCredit(actor: Actor, creditId: string, approve: boolean, note?: string, dueDate?: string) {
+  let due: Date | null = null;
+  if (approve) {
+    due = dueDate ? new Date(`${dueDate}T23:59:59`) : new Date(Date.now() + 30 * 86_400_000);
+    if (Number.isNaN(due.getTime()) || due.getTime() < Date.now() - 86_400_000) throw new ValidationError("Échéance de remboursement invalide (date future attendue).", "dueDate");
+  }
   assertCan(actor, "credit", "validate");
   const c = await db.$transaction(async (tx) => {
     const c = await tx.creditRequest.findUniqueOrThrow({ where: { id: creditId }, include: { invoice: true } });
@@ -313,7 +318,7 @@ export async function decideCredit(actor: Actor, creditId: string, approve: bool
     await tx.creditRequest.update({ where: { id: creditId }, data: { status: approve ? "APPROVED" : "REJECTED", decidedById: actor.userId, decidedAt: new Date(), decisionNote: note?.trim() || null } });
     if (approve) {
       const balance = c.invoice.total.sub(c.invoice.amountPaid);
-      await tx.debt.create({ data: { patientId: c.patientId, invoiceId: c.invoiceId, creditRequestId: c.id, originalAmount: balance, currency: c.invoice.currency, approvedById: actor.userId, status: c.invoice.amountPaid.gt(0) ? "PARTIALLY_PAID" : "OPEN" } });
+      await tx.debt.create({ data: { patientId: c.patientId, invoiceId: c.invoiceId, creditRequestId: c.id, originalAmount: balance, currency: c.invoice.currency, approvedById: actor.userId, dueDate: due, status: c.invoice.amountPaid.gt(0) ? "PARTIALLY_PAID" : "OPEN" } });
     }
     await addTimelineEntry(tx, { patientId: c.patientId, type: "EXIT_AUTHORIZATION", summary: approve
       ? `${c.invoice.saleId ? "Crédit pharmacie approuvé" : "Sortie sans paiement autorisée"} par le Directeur général : ${fmtMoney(c.invoice.total.sub(c.invoice.amountPaid), c.invoice.currency)} restent dus (dette)${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`

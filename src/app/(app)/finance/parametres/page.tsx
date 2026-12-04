@@ -9,6 +9,9 @@ import { SimpleForm } from "@/components/billing/billing-forms";
 import * as A from "@/app/(app)/caisse/actions";
 import { Field, Input, Select } from "@/components/ui/form";
 import { fmtDateTime } from "@/lib/labels";
+import { FinanceNav } from "@/components/finance/finance-nav";
+import { DENOMINATIONS, METHODS, REGISTER_LABEL } from "@/server/services/cash";
+import Link from "next/link";
 
 export const metadata = { title: "Paramètres financiers" };
 export default async function Page() {
@@ -16,6 +19,7 @@ export default async function Page() {
   const [rate, rates, cats, rules, roles] = await Promise.all([currentRate(), db.exchangeRate.findMany({ orderBy: { effectiveAt: "desc" }, take: 10 }), listCategories(), listApprovalRules(), listRoles()]);
   return (<div className="max-w-4xl space-y-5">
     <PageHeader title="Paramètres financiers" />
+    <FinanceNav current="parametres" />
     <Card>
       <h2 className="mb-2 text-lg font-semibold">Taux de change</h2>
       <p className="mb-3 text-sm">{rate ? <>Taux actuel : <strong>1 USD = {rate.toString()} CDF</strong></> : <span className="text-[#ffe7b3]">Aucun taux défini : les factures mélangeant USD et CDF sont impossibles.</span>}</p>
@@ -35,6 +39,16 @@ export default async function Page() {
         <Field label="Rôle *" name="roleId"><Select name="roleId" required defaultValue=""><option value="">Choisir…</option>{roles.filter((r) => r.active).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
         <Field label="Devise" name="currency"><Select name="currency" defaultValue="USD"><option>USD</option><option>CDF</option></Select></Field>
         <Field label="Montant maximum" name="maxAmount" hint="Vide = sans plafond"><Input name="maxAmount" inputMode="decimal" /></Field></div></SimpleForm>}
+    </Card>
+    <Card>
+      <h2 className="mb-2 text-lg font-semibold">Coupures, modes de paiement et permissions</h2>
+      <dl className="space-y-2 text-sm">
+        <div><dt className="font-medium">Coupures USD (billetage)</dt><dd className="text-muted">{DENOMINATIONS.USD.join(" · ")}</dd></div>
+        <div><dt className="font-medium">Coupures CDF (billetage)</dt><dd className="text-muted">{DENOMINATIONS.CDF.map((d) => d.toLocaleString("fr-FR")).join(" · ")}</dd></div>
+        <div><dt className="font-medium">Modes de paiement</dt><dd className="text-muted">{Object.values(METHODS).join(" · ")}</dd></div>
+        <div><dt className="font-medium">Caisses</dt><dd className="text-muted">{Object.values(REGISTER_LABEL).join(" · ")} — USD et CDF toujours séparés.</dd></div>
+        <div><dt className="font-medium">Permissions</dt><dd className="text-muted">Dépenses — Créer : grande caisse · Dépenses — Valider : Finance / Directeur · Crédits — Valider : Directeur général. <Link href="/parametres/roles" className="text-brand-300 underline">Gérer les rôles</Link></dd></div>
+      </dl>
     </Card>
   </div>);
 }

@@ -58,7 +58,7 @@ export function CloseSessionButton({ register, currency, expected, openingFloat,
             </label>
           ))}
         </fieldset>
-        <Field label="Notes" name="notes" state={state}><Textarea name="notes" rows={2} state={state} /></Field>
+        <Field label={ok ? "Observation" : "Observation (obligatoire en cas d'écart) *"} name="notes" state={state}><Textarea name="notes" rows={2} required={!ok} state={state} /></Field>
         <div className="space-y-1 rounded-2xl border border-white/15 bg-white/6 p-3 text-sm" aria-live="polite">
           <div className="flex justify-between"><span>Compté</span><strong className="tabular-nums">{fmt(total, currency)}</strong></div>
           <div className={`flex justify-between font-semibold ${ok ? "text-success" : "text-danger"}`}><span>Écart</span><span className="tabular-nums">{variance >= 0 ? "+" : ""}{fmt(variance, currency)}</span></div>

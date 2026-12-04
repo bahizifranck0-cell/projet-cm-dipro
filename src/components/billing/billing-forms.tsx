@@ -69,12 +69,33 @@ export function CreditRequest({ id }: { id: string }) {
 export function CreditDecision({ id }: { id: string }) {
   const [s1, approve] = useActionToast(A.decideCreditAction.bind(null, id, true));
   const [s2, reject] = useActionToast(A.decideCreditAction.bind(null, id, false));
+  const due = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   return (<div className="space-y-2">
     <form action={approve} className="flex flex-wrap items-end gap-2" id={`credit-${id}`}>
       <label className="block min-w-48 flex-1"><span className="mb-1 block text-sm">Note de décision</span><input name="note" className="field" /></label>
-      <ConfirmSubmit variant="primary" label="Approuver" title="Approuver ce crédit ?" confirmLabel="Approuver" message="Une dette sera enregistrée au nom du patient et sa sortie sera autorisée." />
+      <label className="block w-44"><span className="mb-1 block text-sm">Échéance de remboursement</span><input name="dueDate" type="date" defaultValue={due} className="field" /></label>
+      <ConfirmSubmit variant="primary" label="Approuver" title="Approuver ce crédit ?" confirmLabel="Approuver" message="Une dette sera enregistrée au nom du patient (ce n'est pas une recette : seuls les remboursements reçus alimentent la caisse)." />
     </form>
-    <form action={reject}><ConfirmSubmit variant="ghost" label="Refuser" title="Refuser ce crédit ?" confirmLabel="Refuser" message="La sortie normale restera bloquée tant que la facture n'est pas réglée." /></form>
+    <form action={reject} className="flex flex-wrap items-end gap-2">
+      <label className="block min-w-48 flex-1"><span className="mb-1 block text-sm">Motif du refus</span><input name="note" className="field" /></label>
+      <ConfirmSubmit variant="ghost" label="Refuser" title="Refuser ce crédit ?" confirmLabel="Refuser" message="La sortie normale restera bloquée tant que la facture n'est pas réglée." />
+    </form>
+    {(s1?.error || s2?.error) && <p className="text-sm text-danger" role="alert">{s1?.error ?? s2?.error}</p>}
+  </div>);
+}
+/** Décision de Finance sur une demande de dépense : approuver ou refuser, avec commentaire (obligatoire au refus). */
+export function ExpenseDecision({ id, number }: { id: string; number: string }) {
+  const [s1, approve] = useActionToast(A.decideExpenseAction.bind(null, id, true));
+  const [s2, reject] = useActionToast(A.decideExpenseAction.bind(null, id, false));
+  return (<div className="space-y-2">
+    <form action={approve} className="flex flex-wrap items-end gap-2">
+      <label className="block min-w-48 flex-1"><span className="mb-1 block text-sm">Commentaire</span><input name="note" className="field" aria-label={`Commentaire d'approbation ${number}`} /></label>
+      <ConfirmSubmit variant="primary" label="Approuver" title={`Approuver la dépense ${number} ?`} confirmLabel="Approuver" message="La dépense n'est pas payée automatiquement : la grande caisse la paiera, et seul ce paiement diminue le solde." />
+    </form>
+    <form action={reject} className="flex flex-wrap items-end gap-2">
+      <label className="block min-w-48 flex-1"><span className="mb-1 block text-sm">Motif du refus *</span><input name="note" className="field" aria-label={`Motif du refus ${number}`} /></label>
+      <ConfirmSubmit variant="ghost" label="Refuser" title={`Refuser la dépense ${number} ?`} confirmLabel="Refuser" message="La demande sera close ; la grande caisse en sera informée." />
+    </form>
     {(s1?.error || s2?.error) && <p className="text-sm text-danger" role="alert">{s1?.error ?? s2?.error}</p>}
   </div>);
 }

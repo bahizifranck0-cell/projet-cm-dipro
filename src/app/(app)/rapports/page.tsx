@@ -5,7 +5,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Eye, FileDown, Info } from "lucide-react";
 import { requireActor } from "@/server/auth/current";
-import { ForbiddenError, ValidationError } from "@/server/auth/actor";
+import { can, ForbiddenError, ValidationError } from "@/server/auth/actor";
 import { buildSections, categoriesFor, periodLabel, previous, type Kpi, type Section } from "@/server/services/report-hub";
 import type { Table } from "@/server/services/report-catalog";
 import { listDepartments } from "@/server/services/departments";
@@ -155,7 +155,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Hub
 
   return (<>
     <PageHeader title="Rapports" subtitle="Tableau de bord analytique calculé sur les données réelles de CMD Pro"
-      actions={<Link href={href(EXPORT)} className={buttonClass()}><FileDown className="size-4" />Générer et exporter</Link>} />
+      actions={<>{(can(actor, "cash", "view") || can(actor, "finance", "view")) && <Link href="/rapports/caisses" className={buttonClass("secondary")}>Caisses : journal consolidé & export Excel</Link>}<Link href={href(EXPORT)} className={buttonClass()}><FileDown className="size-4" />Générer et exporter</Link></>} />
     {vue !== EXPORT && <form action="/rapports" method="get" className="glass mb-4 grid gap-3 rounded-2xl p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.4fr_auto] lg:items-end">
       <input type="hidden" name="vue" value={vue} />
       <label className="block"><span className="mb-1 block text-sm">Du</span><input type="date" name="du" defaultValue={p.du} className="field" /></label>

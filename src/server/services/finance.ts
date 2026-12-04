@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { Prisma, type Currency } from "@prisma/client";
 import { db } from "../db";
-import { payFromMain } from "./cash";
+import { canUseRegister, payFromMain } from "./cash";
+import { importDocument } from "./documents";
 import { assertCan, ForbiddenError, ValidationError, type Actor } from "../auth/actor";
 import { audit } from "./audit";
 import { notifyPermission } from "./notifications";
@@ -55,10 +56,22 @@ async function expenseNumber() {
 const notifyDg = (e: { id: string; number: string; description: string }, actorId: string) =>
   notifyPermission("expenses", "validate", { module: "finance", type: "EXPENSE", title: `Dépense à approuver (${e.number})`, body: e.description, entityType: "Expense", entityId: e.id, link: "/finance/depenses", dedupeKey: `exp:${e.id}` }, db, actorId);
 
-export async function createExpense(actor: Actor, raw: unknown) {
+/** Seule la grande caisse crée une dépense : les petites caisses n'en créent aucune. */
+function assertMainCash(actor: Actor) {
   assertCan(actor, "expenses", "create");
+  if (!actor.isSuperAdmin && !canUseRegister(actor, "MAIN")) throw new ForbiddenError("Seule la grande caisse enregistre et paie les dépenses.");
+}
+
+export async function createExpense(actor: Actor, raw: unknown, receipt?: { data: Buffer; fileName: string }) {
+  assertMainCash(actor);
   const d = parse(expenseInput, raw);
   const e = await db.expense.create({ data: { ...d, departmentId: d.departmentId || null, receiptRef: d.receiptRef || null, number: await expenseNumber(), requestedById: actor.userId, status: "SUBMITTED" } });
+  if (receipt?.data.length) {
+    try {
+      const doc = await importDocument(actor, { data: receipt.data, fileName: receipt.fileName, title: `Justificatif ${e.number}`, folder: "finances.depenses", entityType: "Expense", entityId: e.id, allowDuplicate: true }, { trusted: true });
+      await db.expense.update({ where: { id: e.id }, data: { receiptDocumentId: doc.id } });
+    } catch (err) { await db.expense.delete({ where: { id: e.id } }); throw err; }
+  }
   await audit(actor, { action: "CREATE", module: "finance", entityType: "Expense", entityId: e.id, details: { amount: d.amount.toString(), currency: d.currency, beneficiary: d.beneficiary } });
   await notifyDg(e, actor.userId);
   return e;
@@ -69,7 +82,7 @@ export async function createExpense(actor: Actor, raw: unknown) {
  * de la période. Une seule par mois et par devise ; elle suit le circuit normal (approbation du directeur).
  */
 export async function createSalaryExpense(actor: Actor, period: string, currency: Currency) {
-  assertCan(actor, "expenses", "create");
+  assertMainCash(actor);
   periodBounds(period);
   const slips = await db.payslip.findMany({ where: { period, currency }, orderBy: { version: "desc" }, include: { employee: true } });
   const latest = [...new Map(slips.reverse().map((p) => [p.employeeId, p])).values()].filter((p) => p.netPayable.gt(0)); // dernière version de chaque bulletin
@@ -92,6 +105,7 @@ export async function decideExpense(actor: Actor, id: string, approve: boolean, 
   assertCan(actor, "expenses", "validate");
   const e = await db.expense.findUniqueOrThrow({ where: { id } });
   if (e.status !== "SUBMITTED") throw new ValidationError("Cette dépense a déjà été traitée.");
+  if (!approve && !note?.trim()) throw new ValidationError("Indiquez le motif du refus.", "note");
   if (e.requestedById === actor.userId && !actor.isSuperAdmin) throw new ForbiddenError("Une dépense ne peut pas être validée par la personne qui l'a saisie.");
   if (approve && !(await canApproveAmount(actor, e.amount, e.currency))) throw new ForbiddenError("Ce montant dépasse votre plafond de validation.");
   await db.expense.update({ where: { id }, data: { status: approve ? "APPROVED" : "REJECTED", decidedById: actor.userId, decidedAt: new Date(), decisionNote: note?.trim() || null } });
@@ -100,7 +114,7 @@ export async function decideExpense(actor: Actor, id: string, approve: boolean, 
 
 /** Paiement d'une dépense approuvée : sortie de la grande caisse (le solde ne baisse qu'ici, §8) + journal financier. */
 export async function payExpense(actor: Actor, id: string) {
-  assertCan(actor, "expenses", "create");
+  assertMainCash(actor);
   await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Expense" WHERE id = ${id} FOR UPDATE`;
     const e = await tx.expense.findUniqueOrThrow({ where: { id } });
@@ -112,9 +126,14 @@ export async function payExpense(actor: Actor, id: string) {
   });
 }
 
-export async function listExpenses(actor: Actor, status?: string) {
+export async function listExpenses(actor: Actor, status?: string | string[], take = 200) {
   if (!actor.isSuperAdmin && !actor.permissions.has("expenses.view") && !actor.permissions.has("finance.view")) throw new ForbiddenError();
-  return db.expense.findMany({ where: status ? { status: status as never } : {}, orderBy: { requestedAt: "desc" }, take: 200, include: { department: true, category: true } });
+  const where = Array.isArray(status) ? { status: { in: status as never[] } } : status ? { status: status as never } : {};
+  const list = await db.expense.findMany({ where, orderBy: { requestedAt: "desc" }, take, include: { department: true, category: true } });
+  const ids = [...new Set(list.flatMap((e) => [e.requestedById, e.decidedById ?? "", e.paidById ?? ""]).filter(Boolean))];
+  const users = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, employee: { select: { firstName: true, lastName: true } } } });
+  const name = Object.fromEntries(users.map((u) => [u.id, u.employee ? `${u.employee.firstName} ${u.employee.lastName}` : u.username]));
+  return list.map((e) => ({ ...e, requestedByName: name[e.requestedById] ?? "—", decidedByName: e.decidedById ? name[e.decidedById] ?? "—" : null, paidByName: e.paidById ? name[e.paidById] ?? "—" : null }));
 }
 
 // ── Journal de caisse et réconciliation mensuelle ──

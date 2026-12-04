@@ -2,7 +2,9 @@ import Link from "next/link";
 import { requirePage } from "@/server/auth/current";
 import { financialSummary, listLedger, periodBounds } from "@/server/services/finance";
 import { fmtMoney } from "@/server/services/billing";
-import { Card, PageHeader, StatCard } from "@/components/ui/card";
+import { Alert, Card, PageHeader, StatCard } from "@/components/ui/card";
+import { FinanceNav } from "@/components/finance/finance-nav";
+import { db } from "@/server/db";
 import { buttonClass } from "@/components/ui/button-class";
 import { fmtDateTime } from "@/lib/labels";
 
@@ -12,13 +14,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
   const actor = await requirePage("finance", "view");
   const period = (await searchParams).periode ?? new Date(Date.now() + 2 * 3600e3).toISOString().slice(0, 7);
   const { from, to } = periodBounds(/^\d{4}-\d{2}$/.test(period) ? period : new Date().toISOString().slice(0, 7));
-  const [sum, ledger] = await Promise.all([financialSummary(actor, from, to), listLedger(actor, from, to)]);
+  const [sum, ledger, pe, pc] = await Promise.all([financialSummary(actor, from, to), listLedger(actor, from, to), db.expense.count({ where: { status: "SUBMITTED" } }), db.creditRequest.count({ where: { status: "PENDING" } })]);
+  const pending = pe + pc;
   return (<>
-    <PageHeader title="Finance et comptabilité" subtitle={`Période ${period}`} actions={<>
-      <Link href="/finance/depenses" className={buttonClass("secondary")}>Dépenses</Link>
-      <Link href="/finance/journal" className={buttonClass("secondary")}>Journal de caisse</Link>
-      <Link href="/credits" className={buttonClass("secondary")}>Dettes</Link>
-      <Link href="/finance/parametres" className={buttonClass("ghost")}>Paramètres</Link></>} />
+    <PageHeader title="Finance et comptabilité" subtitle={`Supervision du Directeur — période ${period}`} actions={<>
+      <Link href="/finance/journal" className={buttonClass("secondary")}>Réconciliation mensuelle</Link>
+      <Link href="/rapports/caisses" className={buttonClass("ghost")}>Rapports des caisses</Link></>} />
+    <FinanceNav current="tableau" pending={pending} />
+    {pending > 0 && <Alert tone="warning" title={`${pending} demande(s) attendent une décision`}><Link href="/finance/approbations" className="underline">Ouvrir les approbations en attente</Link></Alert>}
     <form className="mb-5 flex gap-2"><input type="month" name="periode" defaultValue={period} className="field !w-auto" aria-label="Période" /><button className={buttonClass("secondary")}>Afficher</button></form>
     {sum.map((s) => (
       <div key={s.currency} className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">

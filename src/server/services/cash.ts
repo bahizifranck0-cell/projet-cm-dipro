@@ -159,6 +159,7 @@ export async function closeSession(actor: Actor, raw: { currency: string; counts
     const { totalIn, totalOut } = await totalsOf(s.id, tx);
     const expected = s.openingFloat.add(totalIn).sub(totalOut);
     const difference = counted.sub(expected);
+    if (difference.abs().gt(0.01) && !raw.notes?.trim()) throw new ValidationError(`Écart de ${difference.toFixed(2)} ${currency} entre le compté et le solde théorique : une observation est obligatoire.`, "notes");
     const closed = await tx.cashSession.update({ where: { id: s.id }, data: {
       closedAt: new Date(), closedById: actor.userId, totalIn, totalOut, expectedAmount: expected, countedAmount: counted,
       difference, denominations: denoms, notes: raw.notes?.trim() || s.notes,
@@ -195,7 +196,9 @@ export async function createOperation(actor: Actor, raw: { type: string; currenc
   const description = raw.description?.trim() || null;
   return db.$transaction(async (tx) => {
     const session = await openSessionOf(currency, tx, register);
-    const op = await tx.cashOperation.create({ data: { number: await opNumber(tx), register, sessionId: session?.id ?? null, type, category: raw.category, amount, currency, method: raw.method, description, createdById: actor.userId } });
+    // Une session clôturée est verrouillée : aucun mouvement manuel hors session ouverte.
+    if (!session) throw new ValidationError(`Aucune session ${currency} ouverte : ouvrez la session avant d'enregistrer un mouvement.`);
+    const op = await tx.cashOperation.create({ data: { number: await opNumber(tx), register, sessionId: session.id, type, category: raw.category, amount, currency, method: raw.method, description, createdById: actor.userId } });
     await tx.ledgerEntry.create({ data: {
       type: raw.category === "apport" ? "FUNDING" : "REVENUE", amount, currency,
       sourceType: "CASH_OPERATION", sourceId: op.id, createdById: actor.userId,
@@ -319,9 +322,12 @@ export async function payFromMain(tx: Tx, actor: Actor, p: { amount: Prisma.Deci
   return tx.cashOperation.create({ data: { number: await opNumber(tx), register: "MAIN", sessionId: main.id, type: "OUT", category: "depense", amount: p.amount, currency: p.currency, method: "cash", description: p.description.slice(0, 300), createdById: actor.userId } });
 }
 
-export async function listOperations(actor: Actor, f: { sessionId?: string; register?: CashRegister; type?: CashOpType; category?: string; take?: number }) {
+export type OpFilter = { sessionId?: string; register?: CashRegister; type?: CashOpType; category?: string; take?: number; createdById?: string; currency?: Currency; from?: Date; to?: Date };
+const opWhere = (f: OpFilter): Prisma.CashOperationWhereInput => ({ sessionId: f.sessionId, register: f.register, type: f.type, category: f.category, createdById: f.createdById, currency: f.currency, createdAt: f.from || f.to ? { gte: f.from, lt: f.to } : undefined });
+
+export async function listOperations(actor: Actor, f: OpFilter) {
   if (!canRead(actor)) throw new ForbiddenError();
-  const ops = await db.cashOperation.findMany({ where: { sessionId: f.sessionId, register: f.register, type: f.type, category: f.category }, orderBy: { createdAt: "desc" }, take: Math.min(f.take ?? 300, 1000), include: { correction: { select: { number: true } } } });
+  const ops = await db.cashOperation.findMany({ where: opWhere(f), orderBy: { createdAt: "desc" }, take: Math.min(f.take ?? 300, 1000), include: { correction: { select: { number: true } } } });
   const users = await db.user.findMany({ where: { id: { in: [...new Set(ops.map((o) => o.createdById))] } }, select: { id: true, username: true, employee: { select: { firstName: true, lastName: true } } } });
   const by = Object.fromEntries(users.map((u) => [u.id, nameOf(u)]));
   return ops.map((o) => ({ ...o, createdByName: by[o.createdById] ?? "—" }));
@@ -345,4 +351,49 @@ export async function cashReport(actor: Actor, from: Date, to: Date, register?: 
     const sum = (t: CashOpType) => part(t).reduce((a, x) => a.add(x.amount), D(0));
     return { currency, totalIn: sum("IN"), totalOut: sum("OUT"), net: sum("IN").sub(sum("OUT")), inByCategory: part("IN"), outByCategory: part("OUT") };
   });
+}
+
+/**
+ * Livre d'une session avec solde avant / après chaque mouvement (du plus récent au plus ancien).
+ * Une session clôturée reste consultable mais n'accepte plus de mouvement (verrouillée).
+ */
+export async function sessionLedger(actor: Actor, sessionId: string, f: { type?: CashOpType; category?: string; mine?: boolean } = {}) {
+  if (!canRead(actor)) throw new ForbiddenError();
+  const s = await db.cashSession.findUnique({ where: { id: sessionId } });
+  if (!s) throw new ValidationError("Session introuvable.");
+  const all = await listOperations(actor, { sessionId, take: 1000 });
+  let bal = s.openingFloat;
+  const rows = [...all].reverse().map((o) => { const before = bal; bal = o.type === "IN" ? bal.add(o.amount) : bal.sub(o.amount); return { ...o, before, after: bal }; }).reverse();
+  return { session: s, balance: bal, ops: rows.filter((o) => (!f.type || o.type === f.type) && (!f.category || o.category === f.category) && (!f.mine || o.createdById === actor.userId)) };
+}
+
+/** Catégories qui ne sont ni des recettes ni des dépenses : mouvements internes entre caisses et corrections. */
+export const INTERNAL_CATEGORIES = ["versement", "versement_recu", "correction", "extourne"];
+
+/**
+ * Rapports › Caisses (lecture seule) : journal consolidé des trois caisses avec filtres, totaux par caisse et devise
+ * (recettes encaissées hors versements internes, dépenses payées, versements), soldes théoriques des sessions ouvertes.
+ */
+export async function cashOverview(actor: Actor, f: OpFilter) {
+  if (!canRead(actor)) throw new ForbiddenError();
+  const where = opWhere(f);
+  const [g, ops, open, transfers] = await Promise.all([
+    db.cashOperation.groupBy({ by: ["register", "currency", "type", "category"], where, _sum: { amount: true }, _count: true }),
+    listOperations(actor, { ...f, take: f.take ?? 1000 }),
+    db.cashSession.findMany({ where: { closedAt: null, register: f.register, currency: f.currency } }),
+    db.cashTransfer.findMany({ where: { fromRegister: f.register && f.register !== "MAIN" ? f.register : undefined, currency: f.currency, sentAt: f.from || f.to ? { gte: f.from, lt: f.to } : undefined }, orderBy: { sentAt: "desc" }, take: 300 }),
+  ]);
+  const totals = REGISTERS.filter((r) => !f.register || r === f.register).flatMap((register) => CURRENCIES.filter((c) => !f.currency || c === f.currency).map((currency) => {
+    const rows = g.filter((x) => x.register === register && x.currency === currency);
+    const sum = (pred: (x: (typeof rows)[number]) => boolean) => rows.filter(pred).reduce((a, x) => a.add(x._sum.amount ?? 0), D(0));
+    return {
+      register, currency,
+      recettes: sum((x) => x.type === "IN" && !INTERNAL_CATEGORIES.includes(x.category)),
+      depenses: sum((x) => x.type === "OUT" && !INTERNAL_CATEGORIES.includes(x.category)),
+      versementsEnvoyes: sum((x) => x.category === "versement"), versementsRecus: sum((x) => x.category === "versement_recu"),
+      entrees: sum((x) => x.type === "IN"), sorties: sum((x) => x.type === "OUT"),
+    };
+  }));
+  const balances = await Promise.all(open.map(async (s) => { const t = await totalsOf(s.id); return { register: s.register, currency: s.currency, sessionId: s.id, openedAt: s.openedAt, balance: s.openingFloat.add(t.totalIn).sub(t.totalOut) }; }));
+  return { totals, ops, balances, transfers };
 }

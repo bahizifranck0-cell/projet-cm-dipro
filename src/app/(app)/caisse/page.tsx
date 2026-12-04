@@ -1,15 +1,18 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { CashRegister, Currency, InvoiceStatus } from "@prisma/client";
-import { ArrowDownCircle, ArrowUpCircle, History, PieChart, ReceiptText, Send, Wallet } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, Banknote, History, ReceiptText, Send, Wallet } from "lucide-react";
 import { requireActor } from "@/server/auth/current";
 import { can } from "@/server/auth/actor";
 import { INVOICE_STATUS, fmtMoney, listInvoices, patientsToInvoice } from "@/server/services/billing";
 import * as cash from "@/server/services/cash";
 import { displayName } from "@/server/services/patients";
-import { cashJournal } from "@/server/services/finance";
 import { todayBounds } from "@/lib/normalize";
-import { Badge, Card, EmptyState, PageHeader, StatCard } from "@/components/ui/card";
+import { Alert, Badge, Card, EmptyState, PageHeader, StatCard } from "@/components/ui/card";
+import { cashJournal, listCategories, listExpenses } from "@/server/services/finance";
+import { listDepartments } from "@/server/services/departments";
+import { ExpenseCard } from "@/components/finance/expense-card";
+import { ExpenseRequestForm } from "@/components/cash/expense-form";
 import { CreateInvoice } from "@/components/billing/billing-forms";
 import { CloseSessionButton, ConfirmTransferForm, CorrectOperationButton, OpenSessionButton, OperationButtons } from "@/components/cash/cash-forms";
 import { buttonClass } from "@/components/ui/button-class";
@@ -19,23 +22,24 @@ import { fmtDateTime } from "@/lib/labels";
 // billetage à la clôture, historique, rapport) + factures et encaissements CMD Pro (onglet « Factures »).
 export const metadata = { title: "Caisse" };
 
-const VIEWS = { operations: "Livre de caisse", versements: "Versements", factures: "Factures", historique: "Historique des sessions", rapport: "Rapport" } as const;
+// Les rapports de caisse sont centralisés dans Rapports › Caisses (lecture seule) : ici, journal, sessions, factures.
+const VIEWS = { operations: "Livre de caisse", depenses: "Dépenses", versements: "Versements", factures: "Factures", historique: "Historique des sessions" } as const;
 type View = keyof typeof VIEWS;
-const PERIODS = { jour: "Aujourd'hui", semaine: "7 derniers jours", mois: "30 derniers jours" } as const;
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; statut?: string; vue?: string; devise?: string; periode?: string; caisse?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; statut?: string; vue?: string; devise?: string; caisse?: string; session?: string; sens?: string; moi?: string }> }) {
   const actor = await requireActor();
   const canCash = can(actor, "cash", "view") || can(actor, "finance", "view");
   if (!canCash && !can(actor, "billing", "view")) redirect("/acces-refuse");
   const sp = await searchParams;
   const currency: Currency = sp.devise === "CDF" ? "CDF" : "USD";
-  const view: View = !canCash ? "factures" : sp.vue && sp.vue in VIEWS ? (sp.vue as View) : "operations";
+  let view: View = !canCash ? "factures" : sp.vue && sp.vue in VIEWS ? (sp.vue as View) : "operations";
   // §8 : les trois caisses. Chacun voit celles qu'il tient ; la direction et la finance les voient toutes (lecture).
   const mine = cash.registersOf(actor);
   const visible: CashRegister[] = mine.length && !can(actor, "finance", "view") && !can(actor, "expenses", "validate") ? mine : [...cash.REGISTERS];
   const register: CashRegister = visible.includes(sp.caisse as CashRegister) ? (sp.caisse as CashRegister) : mine.length ? cash.defaultRegister(actor) : "MAIN";
   const canWrite = can(actor, "cash", "create") && cash.canUseRegister(actor, register);
   const small = cash.isSmall(register);
+  if (view === "depenses" && small) view = "operations"; // le bouton DÉPENSES n'existe que dans la grande caisse
   const href = (p: Record<string, string | undefined>) => {
     const q = new URLSearchParams(Object.entries({ caisse: register, vue: view, devise: currency, ...p }).filter(([, v]) => v) as [string, string][]);
     return `/caisse?${q.toString()}`;
@@ -89,8 +93,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
       )}
 
       <nav aria-label="Vues de la caisse" className="scroll-area -mx-1 mb-4 flex gap-1 px-1 pb-1">
-        {(Object.keys(VIEWS) as View[]).map((v) => {
-          const Icon = { operations: Wallet, versements: Send, factures: ReceiptText, historique: History, rapport: PieChart }[v];
+        {(Object.keys(VIEWS) as View[]).filter((v) => v !== "depenses" || !small).map((v) => {
+          const Icon = { operations: Wallet, depenses: Banknote, versements: Send, factures: ReceiptText, historique: History }[v];
           return (
             <Link key={v} href={href({ vue: v, q: undefined, statut: undefined })} aria-current={v === view ? "page" : undefined}
               className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition ${v === view ? "border-white/40 bg-white/15 text-white" : "border-transparent text-ink/80 hover:bg-white/8"}`}>
@@ -101,26 +105,55 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
       </nav>
     </>}
 
-    {view === "operations" && <Operations actor={actor} sessionId={session?.id} currency={currency} canFix={canWrite} />}
+    {view === "operations" && <Operations actor={actor} sessionId={sp.session || session?.id} currency={currency} canFix={canWrite} sens={sp.sens} moi={sp.moi === "1"} href={href} />}
+    {view === "depenses" && <Expenses actor={actor} canWrite={canWrite} />}
     {view === "versements" && <Transfers actor={actor} register={register} />}
     {view === "factures" && <Invoices actor={actor} toInvoice={toInvoice} q={sp.q} statut={sp.statut} vue={canCash ? "factures" : undefined} devise={canCash ? currency : undefined} />}
-    {view === "historique" && <Sessions actor={actor} register={register} />}
-    {view === "rapport" && <Report actor={actor} register={register} periode={sp.periode && sp.periode in PERIODS ? (sp.periode as keyof typeof PERIODS) : "jour"} href={href} />}
+    {view === "historique" && <Sessions actor={actor} register={register} href={href} />}
   </>);
 }
 
 type Actor = Awaited<ReturnType<typeof requireActor>>;
 
-async function Operations({ actor, sessionId, currency, canFix }: { actor: Actor; sessionId?: string; currency: Currency; canFix: boolean }) {
+async function Operations({ actor, sessionId, currency, canFix, sens, moi, href }: { actor: Actor; sessionId?: string; currency: Currency; canFix: boolean; sens?: string; moi: boolean; href: (p: Record<string, string | undefined>) => string }) {
   if (!sessionId) return <p className="text-sm text-muted">Les opérations s&apos;affichent ici dès qu&apos;une session {currency} est ouverte. Les sessions passées sont dans « Historique des sessions ».</p>;
-  const ops = await cash.listOperations(actor, { sessionId });
+  const type = sens === "IN" || sens === "OUT" ? sens : undefined;
+  const { session: s, ops } = await cash.sessionLedger(actor, sessionId, { type, mine: moi });
+  const chip = (on: boolean) => `rounded-full border px-3 py-1 text-sm ${on ? "border-brand-300 bg-brand-600/50 text-white" : "border-white/20 text-ink/80 hover:bg-white/10"}`;
+  const base = { vue: "operations", session: sessionId };
   return (<section aria-labelledby="ops-title">
-    <h2 id="ops-title" className="mb-2 px-1 text-xs font-semibold tracking-wider text-muted uppercase">Opérations</h2>
-    {ops.length === 0 ? <EmptyState title="Aucune opération" /> : <OpList ops={ops} canFix={canFix} />}
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <h2 id="ops-title" className="mr-2 px-1 text-xs font-semibold tracking-wider text-muted uppercase">Mouvements — session {s.currency} du {fmtDateTime(s.openedAt)}</h2>
+      {s.closedAt && <Badge tone="gray">Clôturée — verrouillée</Badge>}
+      <nav aria-label="Filtrer les mouvements" className="flex flex-wrap gap-2">
+        <Link href={href({ ...base, sens: undefined, moi: moi ? "1" : undefined })} className={chip(!type)} aria-current={!type ? "true" : undefined}>Tous</Link>
+        <Link href={href({ ...base, sens: "IN", moi: moi ? "1" : undefined })} className={chip(type === "IN")} aria-current={type === "IN" ? "true" : undefined}>Entrées</Link>
+        <Link href={href({ ...base, sens: "OUT", moi: moi ? "1" : undefined })} className={chip(type === "OUT")} aria-current={type === "OUT" ? "true" : undefined}>Sorties</Link>
+        <Link href={href({ ...base, sens: type, moi: moi ? undefined : "1" })} className={chip(moi)} aria-current={moi ? "true" : undefined}>Mes mouvements</Link>
+      </nav>
+    </div>
+    {ops.length === 0 ? <EmptyState title="Aucune opération" /> : <OpList ops={ops} canFix={canFix && !s.closedAt} />}
   </section>);
 }
 
-function OpList({ ops, canFix }: { ops: Awaited<ReturnType<typeof cash.listOperations>>; canFix: boolean }) {
+/** Grande caisse uniquement : demande de dépense (soumise à Finance) et paiement des dépenses approuvées. */
+async function Expenses({ actor, canWrite }: { actor: Actor; canWrite: boolean }) {
+  const [list, cats, deps] = await Promise.all([listExpenses(actor, ["SUBMITTED", "APPROVED", "PAID", "REJECTED"], 100), listCategories(), listDepartments(true)]);
+  const create = canWrite && can(actor, "expenses", "create");
+  const toPay = list.filter((e) => e.status === "APPROVED"), others = list.filter((e) => e.status !== "APPROVED");
+  return (<section aria-labelledby="dep-title" className="space-y-4">
+    <h2 id="dep-title" className="px-1 text-xs font-semibold tracking-wider text-muted uppercase">Dépenses de la grande caisse</h2>
+    {create && (cats.length ? <ExpenseRequestForm categories={cats.map((c) => ({ id: c.id, name: c.name }))} departments={deps.map((d) => ({ id: d.id, name: d.name }))} />
+      : <Alert tone="warning">Créez d&apos;abord des catégories de dépenses (Finance → Paramètres financiers).</Alert>)}
+    <p className="text-xs text-muted">Circuit : la caisse soumet → Finance approuve → la grande caisse paie. Seul le paiement diminue le solde.</p>
+    <div><h3 className="mb-2 font-semibold">Approuvées — à payer ({toPay.length})</h3>
+      {toPay.length === 0 ? <EmptyState title="Aucune dépense approuvée à payer." /> : <ul className="space-y-3">{toPay.map((e) => <ExpenseCard key={e.id} e={e} pay={create} />)}</ul>}</div>
+    <div><h3 className="mb-2 font-semibold">Demandes récentes</h3>
+      {others.length === 0 ? <EmptyState title="Aucune demande." /> : <ul className="space-y-3">{others.map((e) => <ExpenseCard key={e.id} e={e} />)}</ul>}</div>
+  </section>);
+}
+
+function OpList({ ops, canFix }: { ops: Awaited<ReturnType<typeof cash.sessionLedger>>["ops"]; canFix: boolean }) {
   return (
     <ul className="glass divide-y divide-white/10 overflow-hidden rounded-3xl">
       {ops.map((o, i) => (
@@ -130,7 +163,8 @@ function OpList({ ops, canFix }: { ops: Awaited<ReturnType<typeof cash.listOpera
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{o.description || cash.categoryLabel(o.category)}</p>
-            <p className="text-xs text-muted">{fmtDateTime(o.createdAt)} • {cash.METHODS[o.method] ?? o.method} • {cash.categoryLabel(o.category)} • {o.createdByName}</p>
+            <p className="text-xs text-muted">{o.number} • {fmtDateTime(o.createdAt)} • {cash.METHODS[o.method] ?? o.method} • {cash.categoryLabel(o.category)} • {o.createdByName}</p>
+            <p className="text-xs text-muted tabular-nums">Solde avant {fmtMoney(o.before, o.currency)} → après {fmtMoney(o.after, o.currency)}</p>
           </div>
           <p className={`shrink-0 font-semibold tabular-nums ${o.type === "IN" ? "text-[#b7f5d3]" : "text-[#ffc9c4]"}`}><span className="sr-only">{o.type === "IN" ? "Entrée de " : "Sortie de "}</span>{o.type === "IN" ? "+" : "−"}{fmtMoney(o.amount, o.currency)}</p>
           {o.correction ? <Badge tone="gray">Corrigée ({o.correction.number})</Badge> : canFix && o.type === "IN" && cash.CATEGORIES.IN[o.category] && <CorrectOperationButton id={o.id} number={o.number} />}
@@ -157,7 +191,7 @@ async function Transfers({ actor, register }: { actor: Actor; register: CashRegi
   );
 }
 
-async function Sessions({ actor, register }: { actor: Actor; register: CashRegister }) {
+async function Sessions({ actor, register, href }: { actor: Actor; register: CashRegister; href: (p: Record<string, string | undefined>) => string }) {
   const ss = await cash.listSessions(actor, 50, register);
   if (ss.length === 0) return <EmptyState title="Aucune session de caisse pour le moment." />;
   return (
@@ -168,7 +202,7 @@ async function Sessions({ actor, register }: { actor: Actor; register: CashRegis
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-semibold">Session {s.currency} — {fmtDateTime(s.openedAt)}</p>
             {s.closedAt ? <Badge tone={Math.abs(diff) < 0.01 ? "green" : "red"}>{Math.abs(diff) < 0.01 ? "Clôturée sans écart" : `Écart ${diff > 0 ? "+" : ""}${fmtMoney(diff, s.currency)}`}</Badge> : <Badge tone="blue">Ouverte</Badge>}
-            <span className="text-xs text-muted">{s._count.operations} opération{s._count.operations > 1 ? "s" : ""}</span>
+            <Link href={href({ vue: "operations", session: s.id, devise: s.currency })} className="text-xs text-brand-300 underline">{s._count.operations} mouvement{s._count.operations > 1 ? "s" : ""} — voir le détail</Link>
           </div>
           <p className="mt-1 text-sm text-muted">Ouverte par {s.openedByName}{s.closedAt && <> • clôturée {fmtDateTime(s.closedAt)} par {s.closedByName}</>}</p>
           {s.closedAt && (
@@ -184,48 +218,10 @@ async function Sessions({ actor, register }: { actor: Actor; register: CashRegis
                 <li key={d.denomination} className="tabular-nums">{d.denomination.toLocaleString("fr-FR")} × {d.count} = {fmtMoney(d.denomination * d.count, s.currency)}</li>))}</ul>
             </details>
           )}
-          {s.notes && <p className="mt-2 text-sm text-ink/85">Notes : {s.notes}</p>}
+          {s.notes && <p className="mt-2 text-sm text-ink/85">Observation : {s.notes}</p>}
         </li>);
     })}</ul>
   );
-}
-
-async function Report({ actor, register, periode, href }: { actor: Actor; register: CashRegister; periode: keyof typeof PERIODS; href: (p: Record<string, string | undefined>) => string }) {
-  const to = new Date(), from = new Date();
-  if (periode === "jour") from.setHours(0, 0, 0, 0); else from.setDate(from.getDate() - (periode === "semaine" ? 7 : 30));
-  const rows = await cash.cashReport(actor, from, to, register);
-  return (<section aria-labelledby="rapport-title">
-    <div className="mb-4 flex flex-wrap items-center gap-2">
-      <h2 id="rapport-title" className="mr-2 text-lg font-semibold">Rapport de caisse</h2>
-      {(Object.keys(PERIODS) as (keyof typeof PERIODS)[]).map((p) => (
-        <Link key={p} href={href({ vue: "rapport", periode: p })} aria-current={p === periode ? "page" : undefined}
-          className={`rounded-full border px-3 py-1 text-sm ${p === periode ? "border-brand-300 bg-brand-600/50 text-white" : "border-white/20 text-ink/80 hover:bg-white/10"}`}>{PERIODS[p]}</Link>
-      ))}
-    </div>
-    <div className="space-y-6">{rows.map((r) => (
-      <div key={r.currency}>
-        <h3 className="mb-2 text-sm font-semibold tracking-wider text-muted uppercase">{r.currency}</h3>
-        <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <StatCard label="Entrées" value={fmtMoney(r.totalIn, r.currency)} tone="green" />
-          <StatCard label="Sorties" value={fmtMoney(r.totalOut, r.currency)} tone="red" />
-          <StatCard label="Net" value={fmtMoney(r.net, r.currency)} tone={r.net.gte(0) ? "blue" : "amber"} />
-        </div>
-        <div className="grid gap-3 lg:grid-cols-2">
-          {([["Entrées par catégorie", r.inByCategory], ["Sorties par catégorie", r.outByCategory]] as const).map(([title, data]) => (
-            <Card key={title}><h4 className="mb-2 font-semibold">{title}</h4>
-              {data.length === 0 ? <p className="text-sm text-muted">Aucune opération.</p> : (
-                <ul className="space-y-2">{data.map((x) => {
-                  const total = data.reduce((a, y) => a + Number(y.amount), 0) || 1;
-                  const pct = Math.round((Number(x.amount) / total) * 100);
-                  return (<li key={x.category}>
-                    <div className="flex justify-between gap-2 text-sm"><span>{x.label} <span className="text-muted">({x.count})</span></span><span className="font-semibold tabular-nums">{fmtMoney(x.amount, r.currency)}</span></div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10" aria-hidden><div className="h-full rounded-full bg-brand-400" style={{ width: `${pct}%` }} /></div>
-                  </li>);
-                })}</ul>)}
-            </Card>))}
-        </div>
-      </div>))}</div>
-  </section>);
 }
 
 async function Invoices({ actor, toInvoice, q, statut, vue, devise }: { actor: Actor; toInvoice: Awaited<ReturnType<typeof patientsToInvoice>>; q?: string; statut?: string; vue?: string; devise?: string }) {

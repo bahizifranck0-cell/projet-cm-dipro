@@ -1,52 +1,31 @@
+import Link from "next/link";
 import { requirePage } from "@/server/auth/current";
 import { markRead } from "@/server/services/notifications";
 import { can } from "@/server/auth/actor";
-import { listCategories, listExpenses } from "@/server/services/finance";
-import { listDepartments } from "@/server/services/departments";
-import { fmtMoney } from "@/server/services/billing";
-import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui/card";
-import { ActionButton, SimpleForm } from "@/components/billing/billing-forms";
-import * as A from "@/app/(app)/caisse/actions";
-import { Field, Input, Select } from "@/components/ui/form";
-import { fmtDateTime } from "@/lib/labels";
+import { canUseRegister } from "@/server/services/cash";
+import { listExpenses } from "@/server/services/finance";
+import { EmptyState, PageHeader } from "@/components/ui/card";
+import { FinanceNav } from "@/components/finance/finance-nav";
+import { EXPENSE_STATUS, ExpenseCard } from "@/components/finance/expense-card";
 
-// §8 : seule la grande caisse enregistre une dépense ; le Directeur général l'approuve ; la grande caisse la paie.
-export const metadata = { title: "Dépenses" };
-const ST = { DRAFT: "Brouillon", SUBMITTED: "À approuver par le directeur", APPROVED: "Approuvée — à payer", REJECTED: "Refusée", PAID: "Payée", CANCELLED: "Annulée" } as const;
-const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+// Finance approuve ; la grande caisse crée la demande et la paie (le solde ne baisse qu'au paiement).
+export const metadata = { title: "Validation des dépenses" };
+const FILTERS = { attente: ["SUBMITTED"], approuvees: ["APPROVED"], payees: ["PAID"], refusees: ["REJECTED"], toutes: [] } as const;
+const FL = { attente: "En attente", approuvees: "Approuvées (à payer)", payees: "Payées", refusees: "Refusées", toutes: "Toutes" } as const;
 
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ statut?: string }> }) {
   const actor = await requirePage("finance", "view");
-  await markRead(actor, "all", "finance"); // module sans page de détail : consulter la liste vaut lecture
-  const [list, cats, deps] = await Promise.all([listExpenses(actor), listCategories(), listDepartments(true)]);
-  const canCreate = can(actor, "expenses", "create"), canApprove = can(actor, "expenses", "validate");
-  return (<div className="space-y-5">
-    <PageHeader title="Dépenses" subtitle="Enregistrées par la grande caisse, approuvées par le Directeur général, payées par la grande caisse (le solde ne baisse qu'au paiement)" />
-    {canCreate && (cats.length ? <Card><h2 className="mb-3 text-lg font-semibold">Nouvelle dépense</h2>
-      <SimpleForm action={A.expenseAction} submit="Soumettre au directeur"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="sm:col-span-2"><Field label="Motif *" name="description"><Input name="description" required /></Field></div>
-        <Field label="Catégorie *" name="categoryId"><Select name="categoryId" required defaultValue=""><option value="">Choisir…</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
-        <Field label="Service" name="departmentId"><Select name="departmentId" defaultValue=""><option value="">Toute la clinique</option>{deps.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
-        <Field label="Bénéficiaire *" name="beneficiary"><Input name="beneficiary" required /></Field>
-        <Field label="N° de pièce justificative" name="receiptRef"><Input name="receiptRef" /></Field>
-        <div className="grid grid-cols-[1fr_90px] gap-2 sm:col-span-2"><Field label="Montant *" name="amount"><Input name="amount" required inputMode="decimal" /></Field><Field label="Devise" name="currency"><Select name="currency" defaultValue="USD"><option>USD</option><option>CDF</option></Select></Field></div>
-      </div></SimpleForm></Card>
-      : <Alert tone="warning">Créez d&apos;abord des catégories de dépenses (Finance → Paramètres).</Alert>)}
-    {canCreate && <Card><h2 className="mb-1 text-lg font-semibold">Salaires du mois</h2>
-      <p className="mb-3 text-sm text-muted">Crée la dépense des salaires à partir des bulletins de paie de la période (net à payer), à faire approuver par le directeur.</p>
-      <SimpleForm action={A.salaryExpenseAction} submit="Préparer la dépense des salaires"><div className="grid grid-cols-[1fr_90px] gap-2 sm:max-w-sm">
-        <Field label="Mois (AAAA-MM) *" name="period"><Input name="period" required defaultValue={lastMonth()} pattern="\d{4}-\d{2}" /></Field>
-        <Field label="Devise" name="currency"><Select name="currency" defaultValue="USD"><option>USD</option><option>CDF</option></Select></Field>
-      </div></SimpleForm></Card>}
-    {list.length === 0 ? <EmptyState title="Aucune dépense." /> : (
-      <ul className="space-y-3">{list.map((e) => (
-        <li key={e.id} className="glass flex flex-wrap items-center gap-3 rounded-2xl p-4 text-sm">
-          <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-2 font-semibold">{e.number} — {e.description}<Badge tone={e.status === "PAID" ? "green" : e.status === "REJECTED" ? "red" : e.status === "APPROVED" ? "blue" : "amber"}>{ST[e.status]}</Badge></p>
-            <p className="text-muted">{e.beneficiary ? `${e.beneficiary} · ` : ""}{e.category.name}{e.department ? ` · ${e.department.name}` : ""} · <strong className="text-ink">{fmtMoney(e.amount, e.currency)}</strong>{e.receiptRef ? ` · pièce ${e.receiptRef}` : ""} · {fmtDateTime(e.requestedAt)}</p>
-            {e.decisionNote && <p className="text-muted">Note du directeur : {e.decisionNote}</p>}</div>
-          {e.status === "SUBMITTED" && canApprove && <div className="flex gap-2"><ActionButton action={A.decideExpenseAction.bind(null, e.id, true)} label="Approuver" variant="primary" /><ActionButton action={A.decideExpenseAction.bind(null, e.id, false)} label="Refuser" variant="ghost" /></div>}
-          {e.status === "APPROVED" && canCreate && <ActionButton action={A.payExpenseAction.bind(null, e.id)} label="Payer (grande caisse)" />}
-        </li>))}</ul>
-    )}
-  </div>);
+  await markRead(actor, "all", "finance");
+  const st = (await searchParams).statut;
+  const key = (st && st in FILTERS ? st : "attente") as keyof typeof FILTERS;
+  const list = await listExpenses(actor, FILTERS[key].length ? [...FILTERS[key]] : undefined);
+  const decide = can(actor, "expenses", "validate"), pay = can(actor, "expenses", "create") && canUseRegister(actor, "MAIN");
+  return (<>
+    <PageHeader title="Validation des dépenses" subtitle="Les demandes sont créées par la grande caisse ; une dépense approuvée n'est payée qu'à la grande caisse." />
+    <FinanceNav current="depenses" />
+    <nav aria-label="Statut des dépenses" className="mb-4 flex flex-wrap gap-2">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((k) => (
+      <Link key={k} href={`/finance/depenses?statut=${k}`} aria-current={k === key ? "page" : undefined}
+        className={`rounded-full border px-3 py-1 text-sm ${k === key ? "border-brand-300 bg-brand-600/50 text-white" : "border-white/20 text-ink/80 hover:bg-white/10"}`}>{FL[k]}</Link>))}</nav>
+    {list.length === 0 ? <EmptyState title={`Aucune dépense « ${key === "toutes" ? "—" : EXPENSE_STATUS[FILTERS[key][0]]} ».`} /> : <ul className="space-y-3">{list.map((e) => <ExpenseCard key={e.id} e={e} decide={decide} pay={pay} />)}</ul>}
+  </>);
 }
