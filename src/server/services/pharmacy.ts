@@ -9,7 +9,10 @@ import { nextNumber } from "./sequences";
 import { opt, parse, req } from "./validation";
 import { addTimelineEntry } from "./timeline";
 import { allergyConflicts, allergyMessage } from "./patients";
-import { recordPayment } from "./billing";
+import { randomUUID } from "node:crypto";
+import { fmtMoney, paymentMethodOf, paymentTx, receiptPdf } from "./billing";
+import { canUseRegister, openSessionOf } from "./cash";
+import { displayName } from "./patients";
 import { coverageOf } from "./companies";
 
 const money = z.string().trim().regex(/^\d+([.,]\d{1,2})?$/, "Prix invalide (ex. 2.50).").transform((v) => v.replace(",", "."));
@@ -204,74 +207,278 @@ export async function adjustStock(actor: Actor, productId: string, delta: unknow
   });
 }
 
-/** Cas 1 — vente directe : stock diminué, facture émise ; le paiement est enregistré à la caisse quand il est reçu. */
+// ── Boutique & Consommation : une seule vente pour la boutique, les urgences, l'hospitalisation et les ordonnances ──
+export const PAY_MODE = { CASH: "Payé comptant", CREDIT: "Crédit", ACCOUNT: "Au compte du patient", COVERED: "Pris en charge (entreprise)", INVOICE: "À régler à la caisse" } as const;
+export type PayMode = keyof typeof PAY_MODE;
+export const CHANNEL = { PHARMACIE: "Pharmacie", URGENCES: "Urgences", HOSPITALISATION: "Hospitalisation" } as const;
+export type Channel = keyof typeof CHANNEL;
+type Prod = Awaited<ReturnType<typeof db.product.findMany>>[number];
+type Cover = NonNullable<Awaited<ReturnType<typeof coverageOf>>>;
+
+/** Qui vend ou enregistre une consommation : la pharmacie, et les soignants des Urgences et de l'Hospitalisation. */
+export const canSell = (a: Actor) => can(a, "pharmacy", "create") || can(a, "hospitalization", "update");
+/** Encaissement immédiat : la personne qui tient la petite caisse pharmacie. */
+export const canCashAtPharmacy = (a: Actor) => canUseRegister(a, "PHARMACY");
+/** Vente à crédit : la pharmacie (ou la caisse) envoie la demande au circuit d'approbation. */
+export const canAskCredit = (a: Actor) => can(a, "pharmacy", "create") || can(a, "credit", "create");
+
+type SellInput = {
+  lines: { productId: string; quantity: number }[]; products: Prod[]; mode: PayMode; label: string;
+  patientId?: string | null; customerName?: string | null; customerPhone?: string | null;
+  channel?: Channel; admissionId?: string | null; visitId?: string | null; prescriptionId?: string | null; requestKey?: string | null;
+  methodCode?: string; reference?: string | null; creditReason?: string | null; cover?: Cover | null;
+};
+
+/**
+ * Une vente = une transaction : vente (référence VTE-…), sortie de stock FEFO, facture ou prestations au compte du patient,
+ * paiement dans la petite caisse pharmacie (comptant) ou demande de crédit, historique du patient et journal d'audit.
+ * Tout réussit ou rien n'est enregistré.
+ */
+async function sellTx(tx: Tx, actor: Actor, p: SellInput) {
+  const currencies = new Set(p.products.map((x) => x.currency));
+  if (currencies.size > 1) throw new ValidationError("Le panier mélange USD et CDF : faites une vente par devise.");
+  const currency = [...currencies][0] as Currency;
+  const lines = p.lines.map((i) => { const product = p.products.find((x) => x.id === i.productId)!; return { ...i, product, total: product.price.mul(i.quantity) }; });
+  const total = lines.reduce((t, l) => t.add(l.total), new Prisma.Decimal(0));
+  const onAccount = p.mode === "ACCOUNT" || p.mode === "COVERED";
+  if ((onAccount || p.mode === "CREDIT") && !p.patientId) throw new ValidationError("Le crédit et le compte patient demandent un patient enregistré.", "mode");
+  const session = p.mode === "CASH" ? await openSessionOf(currency, tx, "PHARMACY") : null;
+  if (p.mode === "CASH" && !session) throw new ValidationError(`La petite caisse pharmacie n'est pas ouverte en ${currency} : ouvrez-la avant d'encaisser.`, "mode");
+  const y = new Date().getUTCFullYear();
+  const sale = await tx.sale.create({ data: {
+    number: `VTE-${y}-${String(await nextNumber(`VTE-${y}`, tx)).padStart(5, "0")}`, sellerId: actor.userId, createdById: actor.userId,
+    patientId: p.patientId || null, customerName: p.patientId ? null : p.customerName?.trim() || "Nouveau client", customerPhone: p.patientId ? null : p.customerPhone?.trim() || null,
+    currency, total, requestKey: p.requestKey || null, paymentMode: p.mode, channel: p.channel ?? "PHARMACIE", admissionId: p.admissionId || null, prescriptionId: p.prescriptionId || null,
+    items: { create: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.product.price, total: l.total })) },
+  } });
+  for (const l of lines) {
+    const charge = onAccount ? await tx.charge.create({ data: {
+      patientId: p.patientId!, visitId: p.visitId ?? null, admissionId: p.admissionId ?? null, source: "PRODUCT", sourceId: l.product.id, productId: l.product.id,
+      description: l.product.name, quantity: l.quantity, unitPrice: l.product.price, currency: l.product.currency, total: l.total, createdById: actor.userId,
+      ...(p.cover ? { companyId: p.cover.companyId, voucherId: p.cover.id } : {}),
+    } }) : null;
+    const r = await move(tx, { productId: l.productId, delta: -l.quantity, type: onAccount ? "PATIENT_CONSUMPTION" : "SALE", reason: `${p.label} ${sale.number}`, userId: actor.userId, saleId: sale.id, chargeId: charge?.id, patientId: p.patientId || null });
+    await lowStockAlert(tx, l.productId, r, actor.userId);
+  }
+  const invoice = onAccount ? null : await tx.invoice.create({ data: {
+    number: `FAC-${y}-${String(await nextNumber(`FAC-${y}`, tx)).padStart(5, "0")}`, type: "DIRECT_SALE", saleId: sale.id, patientId: p.patientId || null,
+    currency, subtotal: total, total, status: "ISSUED", issuedAt: new Date(), issuedById: actor.userId, createdById: actor.userId,
+  } });
+  const payment = invoice && p.mode === "CASH" ? await paymentTx(tx, actor, invoice.id, { amount: total.toString(), currency, methodCode: p.methodCode, reference: p.reference ?? undefined }, { sessionId: session!.id }) : null;
+  const credit = invoice && p.mode === "CREDIT" ? await tx.creditRequest.create({ data: { invoiceId: invoice.id, patientId: p.patientId!, amount: total, currency, reason: p.creditReason!.trim(), requestedById: actor.userId, createdById: actor.userId } }) : null;
+  if (p.patientId) {
+    const what = lines.map((l) => `${l.product.name} × ${l.quantity}`).join(", ");
+    const how = p.mode === "COVERED" ? `pris en charge (${p.cover!.company.name}, bon ${p.cover!.voucherNumber})` : p.mode === "ACCOUNT" ? "ajouté au compte du patient" : p.mode === "CASH" ? `payé ${fmtMoney(total, currency)} — reçu ${payment!.number}` : p.mode === "CREDIT" ? `crédit de ${fmtMoney(total, currency)} en attente d'approbation` : `facture ${invoice!.number} à régler à la caisse`;
+    await addTimelineEntry(tx, { patientId: p.patientId, type: "DISPENSATION", summary: `${p.label} (${CHANNEL[p.channel ?? "PHARMACIE"]}) : ${what} — ${how} · réf. ${sale.number}`, refType: "Sale", refId: sale.id, actor, visitId: p.visitId ?? null, admissionId: p.admissionId ?? null, department: CHANNEL[p.channel ?? "PHARMACIE"] });
+  }
+  await audit(actor, { action: "SALE", module: "pharmacy", entityType: "Sale", entityId: sale.id, details: { reference: sale.number, mode: p.mode, channel: p.channel ?? "PHARMACIE", total: total.toString(), currency, invoice: invoice?.number ?? null, payment: payment?.number ?? null, credit: credit?.id ?? null, prescription: p.prescriptionId ?? null } }, tx);
+  return { sale, invoice, payment, credit, lines };
+}
+
+/** Après la transaction : reçu PDF du paiement, demande de crédit transmise à la Direction. */
+async function afterSale(actor: Actor, r: { sale: { number: string }; invoice: { id: string; number: string; currency: Currency } | null; payment: { id: string } | null; credit: { id: string; amount: Prisma.Decimal } | null }, patientName?: string) {
+  if (r.payment) await receiptPdf(actor, r.payment.id);
+  if (r.credit && r.invoice) await notifyPermission("credit", "validate", { module: "credit", type: "CREDIT_REQUEST", title: `Crédit pharmacie à approuver${patientName ? ` — ${patientName}` : ""}`, body: `${fmtMoney(r.credit.amount, r.invoice.currency)} · vente ${r.sale.number} · facture ${r.invoice.number}`, entityType: "CreditRequest", entityId: r.credit.id, link: "/credits", dedupeKey: `credit:${r.credit.id}` }, db, actor.userId);
+}
+
+const isDuplicateKey = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002" && String(e.meta?.target ?? "").includes("requestKey");
+const saleByKey = (requestKey: string) => db.sale.findUnique({ where: { requestKey }, include: { invoice: { include: { payments: true, creditRequests: true } } } });
+/** Résultat d'une vente déjà enregistrée avec cette clé (double clic, réseau lent) : on la renvoie, rien n'est créé. */
+async function existingSale(requestKey: string) {
+  const s = await saleByKey(requestKey);
+  if (!s) return null;
+  return { sale: s, invoice: s.invoice, payment: s.invoice?.payments[0] ?? null, credit: s.invoice?.creditRequests[0] ?? null, lines: [], duplicate: true as const };
+}
+
+const checkoutInput = z.object({
+  lines: z.array(z.object({ productId: z.string().min(1), quantity: z.coerce.number().int("Quantité entière attendue.").positive("La quantité doit être positive.") })).min(1, "Le panier est vide."),
+  client: z.enum(["PATIENT", "NEW"], { message: "Choisissez un patient enregistré ou « Nouveau client »." }),
+  patientId: z.string().trim().optional().transform((v) => v || null),
+  customerName: opt(120), customerPhone: opt(30),
+  mode: z.enum(["CASH", "CREDIT", "ACCOUNT", "INVOICE"], { message: "Choisissez le mode de paiement." }),
+  methodCode: z.string().trim().optional().transform((v) => v || undefined), reference: opt(80), creditReason: opt(500),
+  channel: z.enum(["PHARMACIE", "URGENCES", "HOSPITALISATION"]).default("PHARMACIE"),
+  admissionId: z.string().trim().optional().transform((v) => v || null),
+  requestKey: z.string().trim().min(8, "Transaction invalide : rechargez la page.").max(64),
+  allergyOverride: z.coerce.boolean().default(false),
+});
+export type CheckoutInput = z.input<typeof checkoutInput>;
+
+/**
+ * Boutique & Consommation : panier → patient enregistré ou « Nouveau client » → mode de paiement → une vente.
+ * Comptant : payé et inscrit dans la petite caisse pharmacie. Crédit : envoyé au Directeur général, la caisse ne bouge pas.
+ * Compte du patient : prestations facturées avec ses soins (ou au relevé de l'entreprise qui le prend en charge).
+ */
+export async function checkout(actor: Actor, raw: unknown) {
+  if (!canSell(actor)) throw new ForbiddenError();
+  const d = parse(checkoutInput, raw);
+  const again = await existingSale(d.requestKey);
+  if (again) return again;
+  if (d.client === "PATIENT" && !d.patientId) throw new ValidationError("Choisissez le patient.", "patientId");
+  if (d.client === "NEW" && (d.mode === "CREDIT" || d.mode === "ACCOUNT")) throw new ValidationError("Le crédit et le compte patient demandent un patient enregistré.", "mode");
+  if (d.mode === "CASH" && !canCashAtPharmacy(actor)) throw new ForbiddenError("L'encaissement immédiat est fait par la pharmacie, qui tient la petite caisse pharmacie.");
+  if (d.mode === "CREDIT" && !canAskCredit(actor)) throw new ForbiddenError("La demande de crédit est faite par la pharmacie ou la caisse.");
+  if (d.mode === "CREDIT" && !d.creditReason) throw new ValidationError("Expliquez pourquoi le patient ne peut pas payer maintenant.", "creditReason");
+  if (d.mode === "CASH") await paymentMethodOf(d);
+  const byProduct = new Map<string, number>();
+  for (const l of d.lines) byProduct.set(l.productId, (byProduct.get(l.productId) ?? 0) + l.quantity);
+  const products = await db.product.findMany({ where: { id: { in: [...byProduct.keys()] }, active: true } });
+  if (products.length !== byProduct.size) throw new ValidationError("Un produit du panier n'est plus disponible.");
+  const patientId = d.client === "PATIENT" ? d.patientId : null;
+  const patient = patientId ? await db.patient.findUnique({ where: { id: patientId } }) : null;
+  if (patientId && !patient) throw new ValidationError("Patient introuvable.", "patientId");
+  if (!patient) { const hidden = products.find((x) => !x.shopVisible); if (hidden) throw new ValidationError(`« ${hidden.name} » n'est pas vendu en boutique : il est réservé aux patients.`); }
+  if (patient && !d.allergyOverride) {
+    const conflicts = await allergyConflicts(patient.id, products.map((x) => x.name));
+    if (conflicts.length) throw new ValidationError(allergyMessage(conflicts), "allergyOverride");
+  }
+  const admission = patient ? (d.admissionId ? await db.admission.findFirst({ where: { id: d.admissionId, patientId: patient.id } }) : await db.admission.findFirst({ where: { patientId: patient.id, status: "ACTIVE" } })) : null;
+  if (d.admissionId && !admission) throw new ValidationError("Séjour introuvable pour ce patient.", "admissionId");
+  const visit = patient ? await db.visit.findFirst({ where: { patientId: patient.id, status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } }, orderBy: { arrivedAt: "desc" } }) : null;
+  const visitId = visit?.id ?? admission?.visitId ?? null;
+  let r: Awaited<ReturnType<typeof sellTx>>;
+  try {
+    r = await db.$transaction(async (tx) => {
+      const cover = d.mode === "ACCOUNT" && visitId ? await coverageOf(tx, { visitId }) : null;
+      return sellTx(tx, actor, {
+        lines: [...byProduct].map(([productId, quantity]) => ({ productId, quantity })), products, mode: cover ? "COVERED" : d.mode,
+        label: d.mode === "ACCOUNT" ? "Consommation" : "Vente", patientId, customerName: d.customerName, customerPhone: d.customerPhone,
+        channel: d.channel, admissionId: admission?.id ?? null, visitId, requestKey: d.requestKey, methodCode: d.methodCode, reference: d.reference, creditReason: d.creditReason, cover,
+      });
+    });
+  } catch (e) {
+    if (isDuplicateKey(e)) { const s = await existingSale(d.requestKey); if (s) return s; }
+    throw e;
+  }
+  await afterSale(actor, r, patient ? displayName(patient) : undefined);
+  return { ...r, duplicate: false as const };
+}
+
+/** Cas 1 — vente directe (conservé) : facture à régler à la caisse. */
 export async function directSale(actor: Actor, itemsRaw: unknown, customerName?: string, patientId?: string, opts: { allergyOverride?: boolean } = {}) {
   assertCan(actor, "pharmacy", "create");
   const items = parse(z.array(z.object({ productId: z.string(), quantity: qty })).min(1, "Le panier est vide."), itemsRaw);
-  const products = await db.product.findMany({ where: { id: { in: items.map((i) => i.productId) }, active: true } });
-  if (products.length !== new Set(items.map((i) => i.productId)).size) throw new ValidationError("Un produit du panier n'est plus disponible.");
-  if (patientId && !opts.allergyOverride) {
-    const conflicts = await allergyConflicts(patientId, products.map((p) => p.name));
-    if (conflicts.length) throw new ValidationError(allergyMessage(conflicts));
-  }
-  return db.$transaction((tx) => saleTx(tx, actor, items, products, customerName, patientId));
-}
-
-async function saleTx(tx: Tx, actor: Actor, items: { productId: string; quantity: number }[], products: Awaited<ReturnType<typeof db.product.findMany>>, customerName?: string, patientId?: string, label = "Vente à la pharmacie") {
-  const currencies = new Set(products.map((p) => p.currency));
-  if (currencies.size > 1) throw new ValidationError("Le panier mélange USD et CDF : faites une vente par devise.");
-  const currency = [...currencies][0] as Currency;
-  const y = new Date().getUTCFullYear();
-  {
-    const lines = items.map((i) => { const p = products.find((x) => x.id === i.productId)!; return { ...i, product: p, total: p.price.mul(i.quantity) }; });
-    const total = lines.reduce((s, l) => s.add(l.total), new Prisma.Decimal(0));
-    const sale = await tx.sale.create({ data: {
-      number: `VTE-${y}-${String(await nextNumber(`VTE-${y}`, tx)).padStart(5, "0")}`, sellerId: actor.userId, customerName: customerName?.trim() || null, patientId: patientId || null, currency, total,
-      items: { create: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.product.price, total: l.total })) },
-    } });
-    for (const l of lines) {
-      const r = await move(tx, { productId: l.productId, delta: -l.quantity, type: "SALE", userId: actor.userId, saleId: sale.id, patientId: patientId || null });
-      await lowStockAlert(tx, l.productId, r, actor.userId);
-    }
-    const invoice = await tx.invoice.create({ data: {
-      number: `FAC-${y}-${String(await nextNumber(`FAC-${y}`, tx)).padStart(5, "0")}`, type: "DIRECT_SALE", saleId: sale.id, patientId: patientId || null,
-      currency, subtotal: total, total, status: "ISSUED", issuedAt: new Date(), issuedById: actor.userId,
-    } });
-    if (patientId) await addTimelineEntry(tx, { patientId, type: "DISPENSATION", summary: `${label} : ${lines.map((l) => `${l.product.name} × ${l.quantity}`).join(", ")} — facture ${invoice.number}`, refType: "Sale", refId: sale.id, actor, department: "Pharmacie" });
-    await audit(actor, { action: "SALE", module: "pharmacy", entityType: "Sale", entityId: sale.id, details: { total: total.toString(), currency, invoice: invoice.number } }, tx);
-    return { sale, invoice, lines };
-  }
+  const r = await checkout(actor, { lines: items, client: patientId ? "PATIENT" : "NEW", patientId, customerName, mode: "INVOICE", requestKey: randomUUID(), allergyOverride: opts.allergyOverride });
+  return { sale: r.sale, invoice: r.invoice!, lines: r.lines };
 }
 
 // ── Ordonnances → pharmacie (§7) ──
 export const PRESCRIPTION_STATUS = { PENDING: "En attente", PARTIAL: "Délivrée en partie", DISPENSED: "Délivrée", CANCELLED: "Annulée" } as const;
 
-/** File de la pharmacie : ordonnances signées à délivrer (le diagnostic n'est pas transmis). */
-export async function prescriptionQueue(actor: Actor, opts: { status?: "open" | "all"; take?: number } = {}) {
+/** Date locale (Lubumbashi, UTC+2) AAAA-MM-JJ → instant UTC du début de journée. */
+const localDay = (v?: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00+02:00`) : null);
+export const RX_FILTERS = { open: "À délivrer", PENDING: "En attente", PARTIAL: "Délivrées en partie", DISPENSED: "Délivrées", CANCELLED: "Annulées", all: "Toutes" } as const;
+
+/**
+ * Ordonnances transmises par les médecins (signées) : recherche par nom ou numéro du patient, médecin, date et statut.
+ * Le diagnostic n'est pas transmis à la pharmacie.
+ */
+export async function searchPrescriptions(actor: Actor, f: { q?: string; status?: string; from?: string; to?: string; take?: number } = {}) {
   assertCan(actor, "pharmacy", "view");
+  const q = f.q?.trim();
+  const status = (f.status && f.status in RX_FILTERS ? f.status : "open") as keyof typeof RX_FILTERS;
+  const from = localDay(f.from), to = localDay(f.to);
+  let doctors: string[] = [];
+  if (q) {
+    const words = q.replace(/^dr\.?\s+/i, "").split(/\s+/).filter(Boolean);
+    doctors = (await db.employee.findMany({ where: { AND: words.map((w) => ({ OR: [{ lastName: { contains: w, mode: "insensitive" as const } }, { firstName: { contains: w, mode: "insensitive" as const } }] })) }, select: { id: true }, take: 50 })).map((e) => e.id);
+  }
+  const where: Prisma.PrescriptionWhereInput = {
+    AND: [
+      { OR: [{ consultationId: null }, { consultation: { status: "SIGNED" } }] },
+      status === "open" ? { status: { in: ["PENDING", "PARTIAL"] } } : status === "all" ? {} : { status },
+      from || to ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lt: new Date(to.getTime() + 86400e3) } : {}) } } : {},
+      q ? { OR: [
+        { patient: { patientNumber: { contains: q.toUpperCase() } } },
+        ...q.split(/\s+/).filter(Boolean).map((w) => ({ patient: { OR: [{ lastName: { contains: w, mode: "insensitive" as const } }, { firstName: { contains: w, mode: "insensitive" as const } }, { postName: { contains: w, mode: "insensitive" as const } }] } })),
+        ...(doctors.length ? [{ prescriberId: { in: doctors } }] : []),
+      ] } : {},
+    ],
+  };
   const rows = await db.prescription.findMany({
-    where: { ...(opts.status === "all" ? {} : { status: { in: ["PENDING", "PARTIAL"] } }), OR: [{ consultationId: null }, { consultation: { status: "SIGNED" } }] },
-    orderBy: { createdAt: opts.status === "all" ? "desc" : "asc" }, take: Math.min(opts.take ?? 100, 300),
+    where, orderBy: { createdAt: status === "open" ? "asc" : "desc" }, take: Math.min(f.take ?? 100, 300),
     include: { items: { include: { product: true } }, patient: { include: { allergies: { where: { removedAt: null } } } } },
   });
   const prescribers = await db.employee.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.prescriberId))] } }, select: { id: true, firstName: true, lastName: true } });
   const dr = Object.fromEntries(prescribers.map((e) => [e.id, `Dr ${e.lastName.toUpperCase()} ${e.firstName}`]));
-  return rows.map((r) => ({ ...r, prescriberName: dr[r.prescriberId] ?? "—" }));
+  const sales = await db.sale.findMany({ where: { prescriptionId: { in: rows.map((r) => r.id) } }, select: { id: true, number: true, prescriptionId: true, paymentMode: true, createdAt: true }, orderBy: { createdAt: "asc" } });
+  return rows.map((r) => ({ ...r, prescriberName: dr[r.prescriberId] ?? "—", sales: sales.filter((s) => s.prescriptionId === r.id) }));
+}
+
+/** File de la pharmacie : ordonnances signées à délivrer (conservé pour le tableau de bord et les tests). */
+export async function prescriptionQueue(actor: Actor, opts: { status?: "open" | "all"; take?: number } = {}) {
+  return searchPrescriptions(actor, { status: opts.status ?? "open", take: opts.take });
+}
+
+/** Patients pour la Boutique : recherche par nom ou numéro ; sans recherche, les patients présents (passage ou séjour en cours). */
+export async function salePatients(actor: Actor, q?: string, take = 12) {
+  if (!canSell(actor)) throw new ForbiddenError();
+  const term = q?.trim();
+  const where: Prisma.PatientWhereInput = term
+    ? { archivedAt: null, OR: [{ patientNumber: { contains: term.toUpperCase() } }, { phone: { contains: term.replace(/\s+/g, "") } }, { AND: term.split(/\s+/).map((w) => ({ OR: [{ lastName: { contains: w, mode: "insensitive" as const } }, { firstName: { contains: w, mode: "insensitive" as const } }, { postName: { contains: w, mode: "insensitive" as const } }] })) }] }
+    : { archivedAt: null, OR: [{ visits: { some: { status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } } } }, { admissions: { some: { status: "ACTIVE" } } }] };
+  const rows = await db.patient.findMany({ where, orderBy: [{ lastName: "asc" }, { firstName: "asc" }], take, include: { allergies: { where: { removedAt: null }, select: { substance: true } }, admissions: { where: { status: "ACTIVE" }, select: { id: true, type: true }, take: 1 } } });
+  return rows.map((p) => ({ id: p.id, name: displayName(p), number: p.patientNumber, allergies: p.allergies.map((a) => a.substance), admission: p.admissions[0] ?? null }));
+}
+export type SalePatient = Awaited<ReturnType<typeof salePatients>>[number];
+
+/** Fiche d'une vente : référence, client, produits, paiement, reçu, crédit — pour la traçabilité. */
+export async function saleDetail(actor: Actor, id: string) {
+  if (!canSell(actor) && !can(actor, "pharmacy", "view") && !can(actor, "billing", "view")) throw new ForbiddenError();
+  const s = await db.sale.findUnique({ where: { id }, include: { patient: true, items: { include: { product: true } }, invoice: { include: { payments: { orderBy: { receivedAt: "asc" }, include: { method: true } }, creditRequests: true, debt: true } }, movements: { include: { charge: true } } } });
+  if (!s) return null;
+  const [seller, receipts, rx] = await Promise.all([
+    db.user.findUnique({ where: { id: s.sellerId }, select: { username: true, employee: { select: { firstName: true, lastName: true } } } }),
+    s.invoice?.payments.length ? db.document.findMany({ where: { entityType: "Payment", entityId: { in: s.invoice.payments.map((p) => p.id) } }, select: { id: true, entityId: true } }) : [],
+    s.prescriptionId ? db.prescription.findUnique({ where: { id: s.prescriptionId }, select: { id: true, createdAt: true, prescriberId: true } }) : null,
+  ]);
+  return { ...s, sellerName: seller?.employee ? `${seller.employee.firstName} ${seller.employee.lastName}` : seller?.username ?? "—", receiptOf: Object.fromEntries(receipts.map((r) => [r.entityId!, r.id])), prescription: rx };
+}
+
+/** Dernières ventes (boutique, consommations, ordonnances), filtrables par référence, client ou patient. */
+export async function listSales(actor: Actor, f: { q?: string; take?: number } = {}) {
+  if (!canSell(actor) && !can(actor, "pharmacy", "view")) throw new ForbiddenError();
+  const q = f.q?.trim();
+  return db.sale.findMany({
+    where: q ? { OR: [{ number: { contains: q.toUpperCase() } }, { customerName: { contains: q, mode: "insensitive" } }, { patient: { OR: [{ lastName: { contains: q, mode: "insensitive" } }, { firstName: { contains: q, mode: "insensitive" } }, { patientNumber: { contains: q.toUpperCase() } }] } }] } : {},
+    orderBy: { createdAt: "desc" }, take: Math.min(f.take ?? 20, 100), include: { patient: true, invoice: { select: { number: true, status: true, total: true, amountPaid: true } }, _count: { select: { items: true } } },
+  });
+}
+
+/** Journal des mouvements de stock (entrées, ventes, consommations, corrections, annulations). */
+export async function stockJournal(actor: Actor, f: { type?: string; q?: string; take?: number } = {}) {
+  assertCan(actor, "pharmacy", "view");
+  const types = ["ENTRY", "SALE", "PATIENT_CONSUMPTION", "ADJUSTMENT", "REVERSAL"];
+  const rows = await db.stockMovement.findMany({
+    where: { ...(f.type && types.includes(f.type) ? { type: f.type as MoveType } : {}), ...(f.q?.trim() ? { product: { name: { contains: f.q.trim(), mode: "insensitive" } } } : {}) },
+    orderBy: { at: "desc" }, take: Math.min(f.take ?? 50, 200), include: { product: { select: { id: true, name: true, unit: true } }, patient: true, sale: { select: { id: true, number: true, customerName: true } } },
+  });
+  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((m) => m.userId))] } }, select: { id: true, username: true } });
+  const u = Object.fromEntries(users.map((x) => [x.id, x.username]));
+  return rows.map((m) => ({ ...m, userName: u[m.userId] ?? "—" }));
 }
 
 const dispenseInput = z.object({
   lines: z.array(z.object({ itemId: z.string().min(1), productId: z.string().min(1, "Choisissez le produit délivré."), quantity: qty })).min(1, "Indiquez au moins un médicament à délivrer."),
   allergyOverride: z.coerce.boolean().default(false), pay: z.coerce.boolean().default(false),
+  mode: z.enum(["CASH", "CREDIT", "ACCOUNT", "INVOICE"]).optional(), methodCode: z.string().trim().optional().transform((v) => v || undefined), reference: opt(80), creditReason: opt(500),
+  requestKey: z.string().trim().max(64).optional().transform((v) => v || undefined),
 });
 
 /**
- * Délivrance (totale ou partielle) d'une ordonnance : sortie de stock FEFO, facture de vente à la pharmacie,
- * encaissement immédiat à la petite caisse pharmacie si demandé (§8 : les médicaments se paient à la délivrance).
+ * Délivrance (totale ou partielle) d'une ordonnance : même vente que la boutique (stock FEFO, historique du patient),
+ * payée comptant à la petite caisse pharmacie, à crédit, au compte du patient ou à régler à la caisse.
+ * Un patient pris en charge par une entreprise ne paie rien : les produits vont au relevé de l'entreprise.
  */
 export async function dispensePrescription(actor: Actor, prescriptionId: string, raw: unknown) {
   assertCan(actor, "pharmacy", "create");
   const d = parse(dispenseInput, raw);
-  const rx = await db.prescription.findUnique({ where: { id: prescriptionId }, include: { items: true, consultation: { select: { status: true } } } });
+  const mode: Exclude<PayMode, "COVERED"> = d.mode ?? (d.pay ? "CASH" : "INVOICE");
+  if (d.requestKey) { const again = await existingSale(d.requestKey); if (again) return { ...again, complete: false, coveredBy: null }; }
+  if (mode === "CASH" && !canCashAtPharmacy(actor)) throw new ForbiddenError("Ouvrez ou tenez la petite caisse pharmacie pour encaisser.");
+  if (mode === "CREDIT" && !d.creditReason) throw new ValidationError("Expliquez pourquoi le patient ne peut pas payer maintenant.", "creditReason");
+  if (mode === "CASH") await paymentMethodOf(d);
+  const rx = await db.prescription.findUnique({ where: { id: prescriptionId }, include: { items: true, consultation: { select: { status: true } }, patient: true } });
   if (!rx) throw new ValidationError("Ordonnance introuvable.");
   if (rx.consultation && rx.consultation.status !== "SIGNED") throw new ValidationError("L'ordonnance n'est pas encore signée par le médecin.");
   if (rx.status === "DISPENSED" || rx.status === "CANCELLED") throw new ValidationError(`Cette ordonnance est déjà ${rx.status === "DISPENSED" ? "délivrée" : "annulée"}.`);
@@ -288,33 +495,35 @@ export async function dispensePrescription(actor: Actor, prescriptionId: string,
   }
   const byProduct = new Map<string, number>();
   for (const l of d.lines) byProduct.set(l.productId, (byProduct.get(l.productId) ?? 0) + l.quantity);
-  const result = await db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Prescription" WHERE id = ${prescriptionId} FOR UPDATE`;
-    // §8 : patient pris en charge par une entreprise (bon sur le passage en cours) : rien à payer, frais portés au relevé
-    const visit = await tx.visit.findFirst({ where: { patientId: rx.patientId, status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } }, orderBy: { arrivedAt: "desc" } });
-    const cover = visit ? await coverageOf(tx, { visitId: visit.id }) : null;
-    const sale = cover ? await coveredDispense(tx, actor, [...byProduct], products, rx.patientId, visit!.id, cover) : await saleTx(tx, actor, [...byProduct].map(([productId, quantity]) => ({ productId, quantity })), products, undefined, rx.patientId, "Ordonnance délivrée");
-    for (const l of d.lines) await tx.prescriptionItem.update({ where: { id: l.itemId }, data: { dispensedQty: { increment: l.quantity }, productId: l.productId } });
-    const items = await tx.prescriptionItem.findMany({ where: { prescriptionId } });
-    const complete = items.every((i) => (i.quantity ? i.dispensedQty >= i.quantity : i.dispensedQty > 0));
-    await tx.prescription.update({ where: { id: prescriptionId }, data: { status: complete ? "DISPENSED" : "PARTIAL", dispensedAt: complete ? new Date() : null } });
-    await audit(actor, { action: "DISPENSE", module: "pharmacy", entityType: "Prescription", entityId: prescriptionId, details: { sale: sale.sale?.number ?? null, invoice: sale.invoice?.number ?? null, company: cover?.company.code ?? null, complete, allergyOverride: d.allergyOverride } }, tx);
-    return { ...sale, complete, coveredBy: cover?.company.name ?? null };
-  });
-  const payment = d.pay && result.invoice ? await recordPayment(actor, result.invoice.id, { amount: result.invoice.total.toString(), currency: result.invoice.currency }) : null;
-  return { ...result, payment };
-}
-
-/** Délivrance prise en charge : sortie de stock FEFO + prestation au nom de l'entreprise (relevé mensuel), sans facture patient. */
-async function coveredDispense(tx: Tx, actor: Actor, lines: [string, number][], products: Awaited<ReturnType<typeof db.product.findMany>>, patientId: string, visitId: string, cover: NonNullable<Awaited<ReturnType<typeof coverageOf>>>) {
-  for (const [productId, quantity] of lines) {
-    const p = products.find((x) => x.id === productId)!;
-    const charge = await tx.charge.create({ data: { patientId, visitId, source: "PRODUCT", sourceId: p.id, productId: p.id, description: p.name, quantity, unitPrice: p.price, currency: p.currency, total: p.price.mul(quantity), companyId: cover.companyId, voucherId: cover.id, createdById: actor.userId } });
-    const r = await move(tx, { productId: p.id, delta: -quantity, type: "PATIENT_CONSUMPTION", reason: `Ordonnance — prise en charge ${cover.company.name}`, userId: actor.userId, patientId, chargeId: charge.id });
-    await lowStockAlert(tx, p.id, r, actor.userId);
+  let result;
+  try {
+    result = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Prescription" WHERE id = ${prescriptionId} FOR UPDATE`;
+      const fresh = await tx.prescription.findUniqueOrThrow({ where: { id: prescriptionId }, include: { items: true } });
+      if (fresh.status === "DISPENSED" || fresh.status === "CANCELLED") throw new ValidationError("Cette ordonnance vient d'être traitée par un autre poste.");
+      for (const l of d.lines) { const it = fresh.items.find((i) => i.id === l.itemId)!; if (it.quantity && it.dispensedQty + l.quantity > it.quantity) throw new ValidationError(`« ${it.medication} » : ${it.quantity - it.dispensedQty} unité(s) restent à délivrer.`, "quantity"); }
+      // §8 : patient pris en charge par une entreprise (bon sur le passage en cours) : rien à payer, frais portés au relevé
+      const visit = await tx.visit.findFirst({ where: { patientId: rx.patientId, status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } }, orderBy: { arrivedAt: "desc" } });
+      const admission = await tx.admission.findFirst({ where: { patientId: rx.patientId, status: "ACTIVE" } });
+      const cover = visit ? await coverageOf(tx, { visitId: visit.id }) : null;
+      const sale = await sellTx(tx, actor, {
+        lines: [...byProduct].map(([productId, quantity]) => ({ productId, quantity })), products, mode: cover ? "COVERED" : mode, label: "Ordonnance délivrée",
+        patientId: rx.patientId, channel: "PHARMACIE", prescriptionId, requestKey: d.requestKey, visitId: visit?.id ?? admission?.visitId ?? null, admissionId: admission?.id ?? null,
+        methodCode: d.methodCode, reference: d.reference, creditReason: d.creditReason, cover,
+      });
+      for (const l of d.lines) await tx.prescriptionItem.update({ where: { id: l.itemId }, data: { dispensedQty: { increment: l.quantity }, productId: l.productId } });
+      const items = await tx.prescriptionItem.findMany({ where: { prescriptionId } });
+      const complete = items.every((i) => (i.quantity ? i.dispensedQty >= i.quantity : i.dispensedQty > 0));
+      await tx.prescription.update({ where: { id: prescriptionId }, data: { status: complete ? "DISPENSED" : "PARTIAL", dispensedAt: complete ? new Date() : null } });
+      await audit(actor, { action: "DISPENSE", module: "pharmacy", entityType: "Prescription", entityId: prescriptionId, details: { sale: sale.sale.number, invoice: sale.invoice?.number ?? null, mode: cover ? "COVERED" : mode, company: cover?.company.code ?? null, complete, allergyOverride: d.allergyOverride } }, tx);
+      return { ...sale, complete, coveredBy: cover?.company.name ?? null };
+    });
+  } catch (e) {
+    if (d.requestKey && isDuplicateKey(e)) { const s = await existingSale(d.requestKey); if (s) return { ...s, complete: false, coveredBy: null }; }
+    throw e;
   }
-  await addTimelineEntry(tx, { patientId, type: "DISPENSATION", summary: `Ordonnance délivrée (prise en charge ${cover.company.name}, bon ${cover.voucherNumber}) : ${lines.map(([id, q]) => `${products.find((x) => x.id === id)!.name} × ${q}`).join(", ")}`, refType: "Prescription", refId: visitId, actor, visitId, department: "Pharmacie" });
-  return { sale: null, invoice: null, lines: [] };
+  await afterSale(actor, result, displayName(rx.patient));
+  return result;
 }
 
 export async function cancelPrescription(actor: Actor, prescriptionId: string, reason: string) {
@@ -332,32 +541,16 @@ export async function cancelPrescription(actor: Actor, prescriptionId: string, r
 }
 
 /**
- * Cas 2 — consommation pendant les soins : sortie de stock + montant ajouté au compte du patient
- * (facturé avec ses autres prestations, ce n'est PAS une vente déjà payée).
+ * Cas 2 — consommation pendant les soins (conservé) : une vente « au compte du patient » d'un seul produit.
+ * Le montant est facturé avec ses autres prestations (ce n'est PAS une vente déjà payée).
  */
-export async function consumeForPatient(actor: Actor, raw: { patientId: string; productId: string; quantity: unknown; departmentId?: string; reason?: string }) {
-  if (!can(actor, "pharmacy", "create") && !can(actor, "hospitalization", "update")) throw new ForbiddenError();
-  const q = parse(qty, raw.quantity);
-  const patient = await db.patient.findUnique({ where: { id: raw.patientId } });
-  if (!patient) throw new ValidationError("Patient introuvable.", "patientId");
-  const product = await db.product.findUnique({ where: { id: raw.productId } });
-  if (!product?.active) throw new ValidationError("Produit introuvable.", "productId");
-  const [visit, admission] = await Promise.all([
-    db.visit.findFirst({ where: { patientId: patient.id, status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION", "ADMITTED"] } } }),
-    db.admission.findFirst({ where: { patientId: patient.id, status: "ACTIVE" } }),
-  ]);
-  return db.$transaction(async (tx) => {
-    const total = product.price.mul(q);
-    const charge = await tx.charge.create({ data: {
-      patientId: patient.id, visitId: visit?.id ?? admission?.visitId ?? null, admissionId: admission?.id ?? null, source: "PRODUCT", sourceId: product.id, productId: product.id,
-      departmentId: raw.departmentId || null, description: product.name, quantity: q, unitPrice: product.price, currency: product.currency, total, createdById: actor.userId,
-    } });
-    const r = await move(tx, { productId: product.id, delta: -q, type: "PATIENT_CONSUMPTION", reason: raw.reason?.trim() || null, userId: actor.userId, patientId: patient.id, chargeId: charge.id, departmentId: raw.departmentId || null });
-    await lowStockAlert(tx, product.id, r, actor.userId);
-    await addTimelineEntry(tx, { patientId: patient.id, type: "DISPENSATION", summary: `Délivré : ${product.name} × ${q}${raw.reason?.trim() ? ` — ${raw.reason.trim().slice(0, 120)}` : ""}`, refType: "StockMovement", refId: r.movement.id, actor, visitId: visit?.id ?? admission?.visitId ?? null, admissionId: admission?.id ?? null, department: "Pharmacie" });
-    await audit(actor, { action: "CONSUME", module: "pharmacy", entityType: "StockMovement", entityId: r.movement.id, details: { patientId: patient.id, product: product.name, quantity: q, total: total.toString() } }, tx);
-    return { movement: r.movement, charge };
-  });
+export async function consumeForPatient(actor: Actor, raw: { patientId: string; productId: string; quantity: unknown; departmentId?: string; reason?: string; channel?: Channel }) {
+  if (!canSell(actor)) throw new ForbiddenError();
+  if (!raw.patientId || !(await db.patient.findUnique({ where: { id: raw.patientId }, select: { id: true } }))) throw new ValidationError("Patient introuvable.", "patientId");
+  if (!raw.productId) throw new ValidationError("Produit introuvable.", "productId");
+  const r = await checkout(actor, { lines: [{ productId: raw.productId, quantity: raw.quantity }], client: "PATIENT", patientId: raw.patientId, mode: "ACCOUNT", channel: raw.channel ?? "PHARMACIE", requestKey: randomUUID(), allergyOverride: true });
+  const movement = await db.stockMovement.findFirstOrThrow({ where: { saleId: r.sale.id }, include: { charge: true } });
+  return { movement, charge: movement.charge!, sale: r.sale };
 }
 
 /** Annulation d'une consommation saisie par erreur : extourne de stock + prestation annulée (si pas encore facturée). */

@@ -38,14 +38,16 @@ test("vente directe : stock diminué immédiatement, facture émise mais NON pay
   await assert.rejects(ph.directSale(cashier.actor, [{ productId: para, quantity: 1 }]), ForbiddenError);
 });
 
-test("consommation patient par un infirmier : stock + compte du patient, pas une vente", async () => {
+test("consommation patient par un infirmier : stock + compte du patient, pas une vente encaissée", async () => {
   await assert.rejects(ph.consumeForPatient(cashier.actor, { patientId, productId: syringe, quantity: 1 }), ForbiddenError);
   const { movement, charge } = await ph.consumeForPatient(nurse.actor, { patientId, productId: syringe, quantity: 2 });
   assert.equal(movement.type, "PATIENT_CONSUMPTION"); assert.equal(movement.balanceAfter, 18);
   assert.equal(charge.total.toString(), "1"); assert.equal(charge.patientId, patientId); assert.equal(charge.invoiceId, null);
   assert.ok(charge.visitId, "rattaché au passage en cours");
   assert.equal(movement.chargeId, charge.id);
-  assert.equal(await db.sale.count({ where: { patientId } }), 0);
+  // Boutique & Consommation : une seule transaction tracée (référence VTE), au compte du patient, sans facture ni encaissement
+  const sale = await db.sale.findUniqueOrThrow({ where: { id: movement.saleId! }, include: { invoice: true } });
+  assert.equal(sale.paymentMode, "ACCOUNT"); assert.equal(sale.invoice, null); assert.equal(sale.patientId, patientId);
 });
 
 test("stock concurrent : deux sorties simultanées ne passent jamais sous zéro", async () => {

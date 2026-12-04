@@ -39,7 +39,7 @@ export async function backfillTimeline(log: (m: string) => void = console.log) {
   for (const p of await db.payment.findMany({ include: { invoice: true } })) if (p.invoice.patientId)
     add(p.invoice.patientId, p.amount.isNegative() ? "CORRECTION" : "PAYMENT", p.receivedAt, p.amount.isNegative() ? `Paiement extourné (${p.number})` : `Paiement de ${money(p.amount, p.currency)} — reçu ${p.number}, facture ${p.invoice.number}`, "Payment", p.id, { authorId: p.cashierId, department: "Caisse", ...(p.amount.isNegative() ? { audience: "FINANCIAL" as const } : {}) });
   for (const c of await db.creditRequest.findMany({ where: { status: "APPROVED" } })) add(c.patientId, "EXIT_AUTHORIZATION", c.decidedAt ?? c.requestedAt, `Sortie sans paiement autorisée par le Directeur général (${money(c.amount, c.currency)})`, "CreditRequest", c.id, { authorId: c.decidedById, department: "Direction" });
-  for (const m of await db.stockMovement.findMany({ where: { type: "PATIENT_CONSUMPTION", patientId: { not: null } }, include: { product: true } }))
+  for (const m of await db.stockMovement.findMany({ where: { type: "PATIENT_CONSUMPTION", patientId: { not: null }, saleId: null }, include: { product: true } }))
     add(m.patientId!, "DISPENSATION", m.createdAt, `Délivré : ${m.product.name} × ${Math.abs(m.quantity)}`, "StockMovement", m.id, { department: "Pharmacie" });
 
   const fresh = rows.filter((r) => !already.has(key(r)) && !(r.type === "VISIT" && coveredVisits.has(r.refId)));

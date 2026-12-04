@@ -296,12 +296,12 @@ model Employee {
   evaluations       Evaluation[]
   documents         Document[]
 
-  consultations     Consultation[]
-  appointments      Appointment[]  @relation("AppointmentDoctor")
-  initialAppointments Appointment[] @relation("AppointmentInitialDoctor")
-  visitsAssigned    Visit[]        @relation("VisitDoctor")
-  referralsTo       Referral[]     @relation("ReferralTo")
-  admissionsDecided Admission[]    @relation("AdmissionDoctor")
+  consultations       Consultation[]
+  appointments        Appointment[]  @relation("AppointmentDoctor")
+  initialAppointments Appointment[]  @relation("AppointmentInitialDoctor")
+  visitsAssigned      Visit[]        @relation("VisitDoctor")
+  referralsTo         Referral[]     @relation("ReferralTo")
+  admissionsDecided   Admission[]    @relation("AdmissionDoctor")
 
   // Traçabilité et synchronisation (cahier des charges §4, §12)
   createdById String?
@@ -1266,6 +1266,15 @@ model Sale {
   total        Decimal  @db.Decimal(14, 2)
   createdAt    DateTime @default(now())
 
+  // Boutique & Consommation : une seule transaction par vente (clé envoyée par le poste : un double clic ne crée rien)
+  requestKey     String? @unique
+  // CASH (payé, petite caisse pharmacie) · CREDIT (circuit d'approbation) · ACCOUNT (compte du patient) · COVERED (entreprise) · INVOICE (à régler à la caisse)
+  paymentMode    String?
+  channel        String  @default("PHARMACIE") // PHARMACIE, URGENCES, HOSPITALISATION
+  customerPhone  String?
+  admissionId    String?
+  prescriptionId String?
+
   patient   Patient?        @relation(fields: [patientId], references: [id])
   items     SaleItem[]
   movements StockMovement[]
@@ -1275,6 +1284,9 @@ model Sale {
   updatedAt   DateTime @default(now()) @updatedAt
   createdById String?
   origin      String   @default("online") // "local" (serveur de la clinique) ou "online"
+
+  @@index([patientId, createdAt])
+  @@index([prescriptionId])
 }
 
 model SaleItem {

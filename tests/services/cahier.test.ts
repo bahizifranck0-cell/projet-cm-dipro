@@ -150,7 +150,7 @@ test("hospitalisation, lit, note, délivrance, crédit du DG et sortie", async (
   const all = await getTimeline(admin.actor, patientId);
   const has = (t: TimelineType, re: RegExp) => assert.ok(all.some((e) => e.type === t && re.test(e.summary)), `${t} ${re}`);
   has("ADMISSION", /Admission \(hospitalisation\) — Paludisme grave/); has("BED", /Lit attribué : Chambre 2 — lit 1/); has("BED", /Changement de lit : Chambre 2 — lit 2/);
-  has("VITAL_SIGNS", /Constantes : TA 12\/8/); has("DISPENSATION", /Délivré : Sérum 500 ml × 2/);
+  has("VITAL_SIGNS", /Constantes : TA 12\/8/); has("DISPENSATION", /Consommation \(Pharmacie\) : Sérum 500 ml × 2 — ajouté au compte du patient/);
   has("EXIT_AUTHORIZATION", /Demande de sortie sans paiement/); has("EXIT_AUTHORIZATION", /autorisée par le Directeur général.*dette/);
   has("DISCHARGE", /Sortie \(solde couvert par un crédit du Directeur général\) — Guéri/);
   assert.ok(all.filter((e) => e.admissionId === adm.id).length >= 5, "les entrées du séjour sont rattachées à l'admission");

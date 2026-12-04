@@ -15,7 +15,7 @@ export function SubmitButton({ children, variant = "primary", className = "", pe
   ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; pendingLabel?: string; children: ReactNode }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" disabled={pending || rest.disabled} aria-busy={pending} className={buttonClass(variant, className)} {...rest}>
+    <button type="submit" {...rest} disabled={pending || rest.disabled} aria-busy={pending} className={buttonClass(variant, className)}>
       {pending ? <><Loader2 className="size-4 animate-spin" aria-hidden />{pendingLabel}</> : children}
     </button>
   );

@@ -156,15 +156,33 @@ async function refreshDebt(tx: Tx, invoiceId: string) {
   await tx.debt.update({ where: { id: inv.debt.id }, data: { status, settledAt: status === "SETTLED" ? new Date() : null } });
 }
 
-/** Paiement réellement reçu (espèces par défaut). Plusieurs paiements partiels possibles. */
-export async function recordPayment(actor: Actor, invoiceId: string, raw: { amount: string; currency: Currency; methodCode?: string; reference?: string; note?: string }) {
-  assertCan(actor, "cash", "create");
-  const amount = parse(money.refine((v) => v.gt(0), "Le montant doit être positif."), raw.amount);
-  const method = await db.paymentMethod.findFirst({ where: { code: raw.methodCode ?? "CASH", active: true } });
+type PayInput = { amount: string; currency: Currency; methodCode?: string; reference?: string; note?: string };
+
+/** Moyen de paiement actif et référence (obligatoire pour le mobile money). */
+export async function paymentMethodOf(raw: { methodCode?: string; reference?: string }, tx: Tx = db) {
+  const method = await tx.paymentMethod.findFirst({ where: { code: raw.methodCode ?? "CASH", active: true } });
   if (!method) throw new ValidationError("Moyen de paiement non disponible.", "methodCode");
   const reference = raw.reference?.trim().slice(0, 80) || null;
   if (method.code === "MOBILE" && !reference) throw new ValidationError("La référence de la transaction mobile money est obligatoire.", "reference");
-  const p = await db.$transaction(async (tx) => {
+  return { method, reference };
+}
+
+/** Paiement réellement reçu (espèces par défaut). Plusieurs paiements partiels possibles. */
+export async function recordPayment(actor: Actor, invoiceId: string, raw: PayInput) {
+  assertCan(actor, "cash", "create");
+  const p = await db.$transaction((tx) => paymentTx(tx, actor, invoiceId, raw));
+  await receiptPdf(actor, p.id);
+  return p;
+}
+
+/**
+ * Encaissement dans une transaction existante (vente de la pharmacie : vente, stock et caisse ensemble).
+ * `sessionId` impose la session de caisse (petite caisse pharmacie) ; sinon la caisse de la personne qui encaisse.
+ */
+export async function paymentTx(tx: Tx, actor: Actor, invoiceId: string, raw: PayInput, opts: { sessionId?: string } = {}) {
+  const amount = parse(money.refine((v) => v.gt(0), "Le montant doit être positif."), raw.amount);
+  const { method, reference } = await paymentMethodOf(raw, tx);
+  {
     await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
     const inv = await tx.invoice.findUnique({ where: { id: invoiceId } });
     if (!inv) throw new ValidationError("Facture introuvable.");
@@ -177,7 +195,8 @@ export async function recordPayment(actor: Actor, invoiceId: string, raw: { amou
     // §8 : la grande caisse reçoit les paiements des entreprises
     if (inv.type === "COMPANY" && !canUseRegister(actor, "MAIN")) throw new ForbiddenError("Le paiement d'une entreprise est encaissé par la grande caisse.");
     // §8 : la caisse de la personne qui encaisse ; sinon pharmacie pour une vente de médicaments, réception sinon
-    const session = inv.type === "COMPANY" ? await openSessionOf(raw.currency, tx, "MAIN") : await sessionForPayment(tx, actor.userId, raw.currency, inv.saleId ? "PHARMACY" : "RECEPTION");
+    const session = opts.sessionId ? await tx.cashSession.findUniqueOrThrow({ where: { id: opts.sessionId } })
+      : inv.type === "COMPANY" ? await openSessionOf(raw.currency, tx, "MAIN") : await sessionForPayment(tx, actor.userId, raw.currency, inv.saleId ? "PHARMACY" : "RECEPTION");
     const pay = await tx.payment.create({ data: { number: `REC-${y}-${String(await nextNumber(`REC-${y}`, tx)).padStart(5, "0")}`, invoiceId, amount, currency: raw.currency, exchangeRate: rate, amountInInvoiceCcy: inInvoice, methodCode: method.code, cashierId: actor.userId, cashSessionId: session?.id ?? null, reference, note: raw.note?.trim() || null } });
     const isDebt = !!(await tx.debt.findUnique({ where: { invoiceId }, select: { id: true } }));
     if (inv.patientId) await addTimelineEntry(tx, { patientId: inv.patientId, type: "PAYMENT", summary: `${isDebt ? "Remboursement de dette" : "Paiement"} de ${fmtMoney(amount, raw.currency)} (${method.name.toLowerCase()}${reference ? ` réf. ${reference}` : ""}) — reçu ${pay.number}, facture ${inv.number}`, refType: "Payment", refId: pay.id, actor, department: "Caisse" });
@@ -188,9 +207,7 @@ export async function recordPayment(actor: Actor, invoiceId: string, raw: { amou
     await tx.ledgerEntry.create({ data: { type: "REVENUE", amount, currency: raw.currency, sourceType: "PAYMENT", sourceId: pay.id, description: `Encaissement ${pay.number} — facture ${inv.number}`, createdById: actor.userId } });
     await audit(actor, { action: "PAYMENT", module: "cash", entityType: "Payment", entityId: pay.id, details: { invoice: inv.number, amount: amount.toString(), currency: raw.currency } }, tx);
     return pay;
-  });
-  await receiptPdf(actor, p.id);
-  return p;
+  }
 }
 
 /** Erreur d'encaissement : jamais de suppression, une extourne négative liée à l'original. */
@@ -299,8 +316,8 @@ export async function decideCredit(actor: Actor, creditId: string, approve: bool
       await tx.debt.create({ data: { patientId: c.patientId, invoiceId: c.invoiceId, creditRequestId: c.id, originalAmount: balance, currency: c.invoice.currency, approvedById: actor.userId, status: c.invoice.amountPaid.gt(0) ? "PARTIALLY_PAID" : "OPEN" } });
     }
     await addTimelineEntry(tx, { patientId: c.patientId, type: "EXIT_AUTHORIZATION", summary: approve
-      ? `Sortie sans paiement autorisée par le Directeur général : ${fmtMoney(c.invoice.total.sub(c.invoice.amountPaid), c.invoice.currency)} restent dus (dette)${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`
-      : `Sortie sans paiement refusée par le Directeur général${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`, refType: "CreditRequest", refId: creditId, actor, department: "Direction" });
+      ? `${c.invoice.saleId ? "Crédit pharmacie approuvé" : "Sortie sans paiement autorisée"} par le Directeur général : ${fmtMoney(c.invoice.total.sub(c.invoice.amountPaid), c.invoice.currency)} restent dus (dette)${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`
+      : `${c.invoice.saleId ? "Crédit pharmacie refusé (facture à régler à la caisse)" : "Sortie sans paiement refusée"} par le Directeur général${note?.trim() ? ` — ${note.trim().slice(0, 150)}` : ""}`, refType: "CreditRequest", refId: creditId, actor, department: "Direction" });
     await audit(actor, { action: approve ? "CREDIT_APPROVE" : "CREDIT_REJECT", module: "credit", entityType: "CreditRequest", entityId: creditId, details: { note: note ?? null } }, tx);
     return c;
   });
