@@ -1,4 +1,4 @@
-# CMD Pro — Cahier des charges pour Claude Code
+# CMDI Pro — Cahier des charges pour Claude Code
 
 > **À lire en premier, Claude Code.**
 >
@@ -13,7 +13,7 @@
 
 ## 1. Intention
 
-CMD Pro est une clinique qui fonctionne déjà, en République démocratique du Congo. Aujourd'hui, presque tout est sur papier et seul le comptable utilise Excel. Chaque service garde ses propres traces, sans lien entre elles.
+CMDI Pro est une clinique qui fonctionne déjà, en République démocratique du Congo. Aujourd'hui, presque tout est sur papier et seul le comptable utilise Excel. Chaque service garde ses propres traces, sans lien entre elles.
 
 Le système doit **centraliser toutes les informations** et **relier les services** :
 - une ordonnance écrite par le médecin apparaît à la pharmacie ;
@@ -210,7 +210,7 @@ Chaque utilisateur arrive sur le tableau de bord de son service, construit **uni
 
 ## 11. Rapports PDF
 
-Générés par le serveur (donc aussi hors ligne en production), avec en-tête et logo CMD Pro, période, date de génération et nom de l'auteur. Chaque rôle n'exporte que les rapports de son service ; le directeur les exporte tous. Les mêmes données sont exportables en CSV pour Excel.
+Générés par le serveur (donc aussi hors ligne en production), avec en-tête et logo CMDI Pro, période, date de génération et nom de l'auteur. Chaque rôle n'exporte que les rapports de son service ; le directeur les exporte tous. Les mêmes données sont exportables en CSV pour Excel.
 
 - Rapport de caisse journalier (clôture), pour chaque caisse
 - Livre de caisse sur une période (grande caisse)

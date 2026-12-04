@@ -1,4 +1,4 @@
-# CMD Pro — image du serveur (serveur local de la clinique ou hébergement).
+# CMDI Pro — image du serveur (serveur local de la clinique ou hébergement).
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates postgresql-client && apt-get clean
 WORKDIR /app

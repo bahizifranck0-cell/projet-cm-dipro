@@ -1,4 +1,4 @@
-# CMD Pro — Phase 3 : Connexion, utilisateurs, rôles et permissions
+# CMDI Pro — Phase 3 : Connexion, utilisateurs, rôles et permissions
 
 Date : 04/11/2026
 

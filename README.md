@@ -1,4 +1,4 @@
-# CMD Pro
+# CMDI Pro
 
 Logiciel de gestion hospitalière du **Centre Médical Dieu est Fidélité** (Goma, RDC), conforme au cahier des charges
 `docs/CAHIER-DES-CHARGES-CMD-PRO.md`. Interface et messages en français, montants en USD et CDF.

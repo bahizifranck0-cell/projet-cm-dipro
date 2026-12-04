@@ -16,7 +16,7 @@ export default async function Page() {
   await requireSuperAdminPage();
   return (
     <div className="space-y-6">
-      <PageHeader title="Guide visuel" subtitle="Référence du design CMD Pro : couleurs, textes et composants." />
+      <PageHeader title="Guide visuel" subtitle="Référence du design CMDI Pro : couleurs, textes et composants." />
       <Alert tone="info">Cette page ne contient aucune donnée de l'hôpital : tous les contenus sont des exemples de présentation.</Alert>
       <Card>
         <h2 className="mb-3 text-lg font-semibold">Couleurs</h2>

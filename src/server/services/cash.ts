@@ -1,7 +1,7 @@
 // Module Caisse — transfert du module Caisse PREMIDIS (backend/routes/cash_routes.py) :
 // sessions (ouverture avec fond, clôture avec billetage et écart), opérations d'entrée et de sortie,
 // solde théorique, historique, rapport par catégorie. Écritures au journal financier et journal d'audit.
-// Différences avec la source : une session par devise (USD et CDF), droits CMD Pro (module « cash »),
+// Différences avec la source : une session par devise (USD et CDF), droits CMDI Pro (module « cash »),
 // encaissements de factures inscrits automatiquement dans la session ouverte (équivalent PREMIDIS « vente → caisse »).
 import { z } from "zod";
 import { Prisma, type CashOpType, type CashRegister, type Currency } from "@prisma/client";

@@ -75,7 +75,7 @@ test("Bibliothèque documentaire", async (t) => {
   await t.test("fiche : aperçu, informations, archivage puis restauration", async () => {
     await a.goto(`${BASE}/parametres/documents/${receiptId}`);
     await a.getByRole("heading", { name: new RegExp(receiptNumber) }).waitFor();
-    await a.getByText("Généré par CMD Pro").waitFor();
+    await a.getByText("Généré par CMDI Pro").waitFor();
     assert.equal(await a.locator(`iframe[src="/fichiers/documents/${receiptId}"]`).count(), 1);
     const res = await a.request.get(`${BASE}/fichiers/documents/${receiptId}`);
     assert.equal(res.headers()["x-frame-options"], "SAMEORIGIN");

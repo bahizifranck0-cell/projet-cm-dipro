@@ -43,7 +43,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     ["Catégorie", <Link key="c" href={`/parametres/documents?dossier=${d.folder}`} className="underline-offset-4 hover:underline">{top?.label} › {sf?.label ?? d.folder}</Link>],
     ["Numéro", `${d.number}${d.version > 1 ? ` (version ${d.version})` : ""}`],
     ["Statut", STATUS_LABEL[d.status]],
-    ["Origine", d.source === "imported" ? `Importé${d.originalName ? ` (${d.originalName})` : ""}` : "Généré par CMD Pro"],
+    ["Origine", d.source === "imported" ? `Importé${d.originalName ? ` (${d.originalName})` : ""}` : "Généré par CMDI Pro"],
     ["Département d'origine", d.department?.name ?? "—"],
     ["Créé par", who(author)], ["Créé le", fmtDateTime(d.createdAt)],
     ["Modifié le", d.updatedAt.getTime() - d.createdAt.getTime() > 1000 ? `${fmtDateTime(d.updatedAt)}${editor ? ` par ${who(editor)}` : ""}` : "—"],
@@ -79,7 +79,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           <MetaForm id={d.id} folders={folders} departments={deps} doc={{ title: d.title, description: d.description, folder: d.folder, departmentId: d.departmentId }} />
           <div className="mt-4 border-t border-white/10 pt-4">
             <StatusActions id={d.id} status={d.status} canTrash={d.source === "imported" && can(actor, "documents", "delete")} />
-            {d.source !== "imported" && <p className="mt-2 text-xs text-muted">Document officiel produit par CMD Pro : il peut être archivé, jamais supprimé (conservation obligatoire).</p>}
+            {d.source !== "imported" && <p className="mt-2 text-xs text-muted">Document officiel produit par CMDI Pro : il peut être archivé, jamais supprimé (conservation obligatoire).</p>}
           </div>
         </Card>}
         <Card>

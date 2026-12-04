@@ -1,4 +1,4 @@
-# CMD Pro sur le serveur local de la clinique (§4) : base PostgreSQL, application, sauvegarde nocturne.
+# CMDI Pro sur le serveur local de la clinique (§4) : base PostgreSQL, application, sauvegarde nocturne.
 # Démarrer :   docker compose up -d --build        (voir README, section « Serveur local »)
 # Après une coupure de courant, tout redémarre seul (« restart: unless-stopped »).
 services:

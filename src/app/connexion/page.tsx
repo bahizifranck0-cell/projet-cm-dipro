@@ -17,7 +17,7 @@ export default async function LoginPage() {
         <div className="glass rounded-3xl p-6 sm:p-8">
           <div className="mb-6 flex flex-col items-center text-center">
             <Logo size={148} priority />
-            <h1 className="mt-5 text-2xl font-semibold tracking-tight">Connexion à CMD Pro{isDemo() && " — démonstration"}</h1>
+            <h1 className="mt-5 text-2xl font-semibold tracking-tight">Connexion à CMDI Pro{isDemo() && " — démonstration"}</h1>
             <p className="mt-1 text-sm text-muted">Centre Médical Dieu est Fidélité — Goma</p>
           </div>
           <LoginForm />

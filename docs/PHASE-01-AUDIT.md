@@ -1,4 +1,4 @@
-# CMD Pro — Phase 1 : Rapport d'audit du projet
+# CMDI Pro — Phase 1 : Rapport d'audit du projet
 
 Date : 04/11/2026
 Dépôt audité : `juniorsungba-png/cm.dipro` (branche `master`)
@@ -21,7 +21,7 @@ Dépôt audité : `juniorsungba-png/cm.dipro` (branche `master`)
 
 Conséquence : il n'existe ni fonctionnalité conforme, ni fonctionnalité partielle, ni doublon. Tout est à construire. Aucune architecture existante ne contraint les choix.
 
-> Si une version antérieure de CMD Pro existe ailleurs (autre dépôt, serveur, clé USB, base de données en production), elle doit être fournie **avant la Phase 2** : sinon, elle sera ignorée et ses données ne pourront pas être reprises.
+> Si une version antérieure de CMDI Pro existe ailleurs (autre dépôt, serveur, clé USB, base de données en production), elle doit être fournie **avant la Phase 2** : sinon, elle sera ignorée et ses données ne pourront pas être reprises.
 
 ## 2. Classification des éléments du cahier des charges
 

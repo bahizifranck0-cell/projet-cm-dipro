@@ -205,7 +205,7 @@ export async function setDocumentStatus(actor: Actor, id: string, status: Docume
   // Corbeille : seulement pour un document IMPORTÉ, avec le droit « Supprimer ». Les documents officiels générés
   // (reçus, factures, ordonnances, résultats…) se conservent : ils peuvent être archivés, jamais effacés.
   const d = await managed(actor, id, status === "TRASHED" ? "delete" : "update");
-  if (status === "TRASHED" && d.source !== "imported") throw new ValidationError("Un document officiel produit par CMD Pro ne peut pas être supprimé : archivez-le.", "status");
+  if (status === "TRASHED" && d.source !== "imported") throw new ValidationError("Un document officiel produit par CMDI Pro ne peut pas être supprimé : archivez-le.", "status");
   if (d.status === "TRASHED" && !can(actor, "documents", "delete")) throw new ForbiddenError();
   await db.document.update({ where: { id }, data: { status, archivedAt: status === "ARCHIVED" ? new Date() : null, updatedById: actor.userId } });
   const action = status === "ARCHIVED" ? "DOCUMENT_ARCHIVE" : status === "TRASHED" ? "DOCUMENT_TRASH" : "DOCUMENT_RESTORE";

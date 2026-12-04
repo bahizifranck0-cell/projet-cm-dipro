@@ -52,7 +52,7 @@ export function settingsFor(actor: Actor): SettingsGroup[] {
   const groups: SettingsGroup[] = [
     { title: "Mon compte", items: [
       ...S(!!actor.employeeId, { href: `/personnel/${actor.employeeId}`, label: "Mon dossier", icon: "IdCard", description: "Votre fiche d'employé : identité, poste, contrat, congés et bulletins de paie à votre nom." }),
-      { href: "/compte/mot-de-passe", label: "Mot de passe", icon: "KeyRound", description: "Changer le mot de passe avec lequel vous vous connectez à CMD Pro." },
+      { href: "/compte/mot-de-passe", label: "Mot de passe", icon: "KeyRound", description: "Changer le mot de passe avec lequel vous vous connectez à CMDI Pro." },
     ] },
     { title: "Organisation de l'hôpital", items: [
       ...S(can(actor, "settings", "view"), { href: "/parametres/general", label: "Paramètres généraux", icon: "Settings", description: "Réglages valables pour tout l'hôpital, par exemple la forme du numéro de dossier donné à chaque nouveau patient." }),
@@ -69,7 +69,7 @@ export function settingsFor(actor: Actor): SettingsGroup[] {
     { title: "Outils", items: [
       ...S(foldersFor(actor).length > 0, { href: "/parametres/documents", label: "Documents", icon: "Files", description: "La bibliothèque centrale : tous les reçus, factures, ordonnances, résultats, rapports et pièces importées, rangés par nature et retrouvables par département, auteur ou période." }),
       ...S(actor.isSuperAdmin && process.env.CMDPRO_DEMO === "1", { href: "/parametres/demo", label: "Démonstration", icon: "RotateCcw", description: "Remettre les données fictives de démonstration dans leur état d'origine, avant ou après une présentation." }),
-      ...S(actor.isSuperAdmin, { href: "/parametres/guide-visuel", label: "Guide visuel", icon: "Palette", description: "Pour les développeurs : la charte graphique de CMD Pro (couleurs, boutons, champs). N'a aucun effet sur les données." }),
+      ...S(actor.isSuperAdmin, { href: "/parametres/guide-visuel", label: "Guide visuel", icon: "Palette", description: "Pour les développeurs : la charte graphique de CMDI Pro (couleurs, boutons, champs). N'a aucun effet sur les données." }),
     ] },
   ];
   return groups.filter((g) => g.items.length > 0);

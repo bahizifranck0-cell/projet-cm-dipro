@@ -12,7 +12,7 @@ export default async function Page() {
   const actor = await requireActor();
   const groups = settingsFor(actor);
   return (<div className="space-y-6">
-    <PageHeader title="Paramètres" subtitle="Votre compte et les réglages de CMD Pro" />
+    <PageHeader title="Paramètres" subtitle="Votre compte et les réglages de CMDI Pro" />
     {groups.map((g) => (
       <section key={g.title} aria-labelledby={`g-${g.title}`}>
         <h2 id={`g-${g.title}`} className="mb-2 px-1 text-xs font-semibold tracking-wider text-muted uppercase">{g.title}</h2>

@@ -1,4 +1,4 @@
-// Bibliothèque documentaire centrale (Paramètres → Documents) : un seul espace pour tous les documents de CMD Pro,
+// Bibliothèque documentaire centrale (Paramètres → Documents) : un seul espace pour tous les documents de CMDI Pro,
 // classés par nature (dossiers et sous-dossiers), filtrables par département, auteur, période et statut.
 import Link from "next/link";
 import { redirect } from "next/navigation";

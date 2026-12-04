@@ -2,7 +2,7 @@
   "name": "cmd-pro",
   "version": "0.1.0",
   "private": true,
-  "description": "CMD Pro — logiciel de gestion hospitalière (Centre Médical Dieu est Fidélité, Goma)",
+  "description": "CMDI Pro — logiciel de gestion hospitalière (Centre Médical Dieu est Fidélité, Goma)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

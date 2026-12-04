@@ -1,4 +1,4 @@
-# CMD Pro — Phase 4 : Design system et interface principale
+# CMDI Pro — Phase 4 : Design system et interface principale
 
 Date : 04/11/2026
 
@@ -60,6 +60,6 @@ Tests de navigateur de la Phase 4 :
 
 ## 5. Points restant à confirmer
 
-- Codes couleur officiels de la charte CMD Pro (sinon les bleus tirés du logo restent en place).
+- Codes couleur officiels de la charte CMDI Pro (sinon les bleus tirés du logo restent en place).
 - Une version du logo à fond transparent ou vectorielle améliorerait l'affichage sur fond sombre (le logo actuel est affiché tel quel, sur sa pastille blanche d'origine).
 - Mode clair : non demandé ; possible plus tard grâce aux variables de thème.

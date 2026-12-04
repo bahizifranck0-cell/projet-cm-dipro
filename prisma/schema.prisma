@@ -1,4 +1,4 @@
-// CMD Pro — modèle de données
+// CMDI Pro — modèle de données
 // Règles :
 // - Un patient = un dossier unique. Toute activité référence patientId.
 // - Montants en Decimal(14,2) avec devise explicite (USD ou CDF).

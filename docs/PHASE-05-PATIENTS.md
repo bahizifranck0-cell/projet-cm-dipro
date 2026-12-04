@@ -1,4 +1,4 @@
-# CMD Pro — Phase 5 : Patients, réception et secrétariat
+# CMDI Pro — Phase 5 : Patients, réception et secrétariat
 
 Date : 04/11/2026
 

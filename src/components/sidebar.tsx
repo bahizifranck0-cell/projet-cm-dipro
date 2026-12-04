@@ -64,7 +64,7 @@ export function Sidebar({ items, user, logo, logoutAction, bell, documents }: Pr
     <>
       {/* ── Téléphone : barre supérieure ── */}
       <header className="glass-solid sticky top-0 z-30 flex items-center gap-3 rounded-none border-x-0 border-t-0 px-4 py-2 md:hidden">
-        {logo}<span className="font-semibold">CMD Pro</span>
+        {logo}<span className="font-semibold">CMDI Pro</span>
         {bell && <div className="ml-auto">{bell}</div>}
       </header>
 
@@ -97,7 +97,7 @@ export function Sidebar({ items, user, logo, logoutAction, bell, documents }: Pr
           <div className="flex min-w-0 items-center gap-3">
             {logo}
             <div className={`min-w-0 ${hideCompact}`}>
-              <p className="truncate font-semibold leading-tight">CMD Pro</p>
+              <p className="truncate font-semibold leading-tight">CMDI Pro</p>
               <p className="truncate text-xs text-muted">Gestion hospitalière</p>
             </div>
           </div>

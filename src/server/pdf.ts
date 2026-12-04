@@ -1,10 +1,10 @@
 import PDFDocument from "pdfkit";
 import path from "node:path";
 
-// Mise en page commune des documents officiels CMD Pro (logo officiel, références, pagination).
+// Mise en page commune des documents officiels CMDI Pro (logo officiel, références, pagination).
 const LOGO = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "public/brand/logo-cmdpro-document.jpg");
 const BLUE = "#0f3fa3", GREY = "#555555", LINE = "#c9d6ee";
-export const HOSPITAL = { name: "Centre Médical Dieu est Fidélité", short: "CMD Pro", city: "Goma — République démocratique du Congo" };
+export const HOSPITAL = { name: "Centre Médical Dieu est Fidélité", short: "CMDI Pro", city: "Goma — République démocratique du Congo" };
 
 /** Helvetica (PDFKit) n'a pas les espaces fines insécables du format français ni le signe moins typographique. */
 export const clean = (t: string) => t.replace(/[\u202f\u00a0\u2009]/g, " ").replace(/\u2212/g, "-").replace(/→/g, "->");

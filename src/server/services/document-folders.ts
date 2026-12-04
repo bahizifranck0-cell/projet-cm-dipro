@@ -1,4 +1,4 @@
-// Plan de classement de la bibliothèque documentaire de CMD Pro.
+// Plan de classement de la bibliothèque documentaire de CMDI Pro.
 // Le classement principal se fait selon la NATURE du document (un reçu va dans « Reçus de paiement », quel que soit
 // le service qui l'a produit) ; le département d'origine, l'auteur, la période et la personne concernée servent de filtres.
 // Pour ajouter une catégorie : ajouter un sous-dossier ici (clé stable « dossier.sous-dossier »), sans migration.

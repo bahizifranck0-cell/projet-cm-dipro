@@ -94,7 +94,7 @@ export async function exportReportPdf(actor: Actor, f: ReportFilter) {
     table(doc, ["Indicateur", "Valeur"], [345, 150], [...Object.entries(r.pharmacy.movements).map(([k, v]) => [MV[k] ?? k, `${v.count} (${v.quantity} unités)`]), ...r.pharmacy.sales.map((s) => [`Ventes (${s.currency})`, fmtMoney(s.total, s.currency)]), ["Produits en alerte de stock", r.pharmacy.lowStock]], ["left", "right"]);
     if (r.finance) { section(doc, "Finance"); table(doc, ["Devise", "Recettes", "Dépenses", "Facturé", "Dettes ouvertes"], [55, 110, 110, 110, 110], r.finance.map((x) => [x.currency, fmtMoney(x.revenue, x.currency), fmtMoney(x.expenses, x.currency), fmtMoney(x.invoiced, x.currency), fmtMoney(x.debts, x.currency)]), ["left", "right", "right", "right", "right"]); }
     if (r.hr) { section(doc, "Personnel"); table(doc, ["Indicateur", "Valeur"], [345, 150], [["Employés actifs", String(r.hr.headcount.ACTIVE ?? 0)], ...r.hr.items.map((i) => [`${PAY[i.type]} (${i.currency})`, fmtMoney(i.total, i.currency)])], ["left", "right"]); }
-    paragraph(doc, "Statistiques calculées à partir des données enregistrées dans CMD Pro sur la période.");
+    paragraph(doc, "Statistiques calculées à partir des données enregistrées dans CMDI Pro sur la période.");
   });
   const d = await storeDocument({ type: "REPORT", folder: "rapports.activites", title: `Rapport d'activité ${day(f.from)} – ${day(new Date(f.to.getTime() - 1))}`, pdf, number, createdById: actor.userId });
   await audit(actor, { action: "EXPORT", module: "reports", entityType: "Document", entityId: d.id });

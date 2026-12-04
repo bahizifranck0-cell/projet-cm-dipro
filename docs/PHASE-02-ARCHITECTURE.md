@@ -1,4 +1,4 @@
-# CMD Pro — Phase 2 : Architecture et modèle de données
+# CMDI Pro — Phase 2 : Architecture et modèle de données
 
 Date : 04/11/2026 — Statut : **à valider par le propriétaire**
 

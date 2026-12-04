@@ -6,7 +6,7 @@ lien vente → caisse dans `backend/routes/orders_routes.py`, rapport `/reports/
 
 ## Correspondance des fonctionnalités
 
-| PREMIDIS | CMD Pro |
+| PREMIDIS | CMDI Pro |
 |---|---|
 | `GET /cash/sessions/current` : session ouverte, entrées, sorties, solde théorique | `cash.currentSession` — en-tête de la page Caisse |
 | `POST /cash/sessions/open` (fond de caisse, une seule session ouverte) | `cash.openSession` — bouton « Ouvrir » ; **une session par devise** (USD, CDF), garantie par un index SQL |
@@ -18,10 +18,10 @@ lien vente → caisse dans `backend/routes/orders_routes.py`, rapport `/reports/
 | `POST /credits/payments` → opération « credit_payment » | Remboursement d'une dette patient = paiement de sa facture → opération « Remboursement de dette » |
 | (aucun équivalent) | Extourne d'un encaissement → opération de sortie « Extourne d'encaissement » |
 | `GET /reports/cash` (entrées, sorties, net, par catégorie) | Onglet « Rapport » (aujourd'hui, 7 jours, 30 jours ; par devise) |
-| Droits `cash.read`, `cash.create`, `cash.close` | Droits CMD Pro `cash.view` (consulter) et `cash.create` (ouvrir, opérer, clôturer) ; la Finance consulte |
+| Droits `cash.read`, `cash.create`, `cash.close` | Droits CMDI Pro `cash.view` (consulter) et `cash.create` (ouvrir, opérer, clôturer) ; la Finance consulte |
 | Journal d'audit | `audit` : OPEN, CLOSE, CASH_IN, CASH_OUT |
 
-Conservé de CMD Pro (onglet « Factures ») : prestations à facturer, factures, paiements partiels, reçus PDF, remises,
+Conservé de CMDI Pro (onglet « Factures ») : prestations à facturer, factures, paiements partiels, reçus PDF, remises,
 demandes de crédit au Directeur général, extournes, totaux du jour.
 
 ## Garanties

@@ -6,7 +6,7 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "CMD Pro", template: "%s · CMD Pro" },
+  title: { default: "CMDI Pro", template: "%s · CMDI Pro" },
   description: "Logiciel de gestion hospitalière — Centre Médical Dieu est Fidélité, Goma",
   robots: { index: false, follow: false },
 };

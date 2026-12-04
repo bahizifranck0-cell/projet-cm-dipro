@@ -1,7 +1,7 @@
 // Module RAPPORTS (refonte) : une seule source de données pour l'écran analytique ET pour le PDF.
 // Chaque catégorie renvoie des indicateurs (comparés à la période précédente de même durée), des séries pour
 // les graphiques (courbes, histogrammes comparatifs, camemberts) et des tableaux détaillés.
-// Toutes les valeurs sont calculées à partir des tables de CMD Pro : rien n'est inventé ; ce qui n'existe pas
+// Toutes les valeurs sont calculées à partir des tables de CMDI Pro : rien n'est inventé ; ce qui n'existe pas
 // dans le système (par ex. le pointage des présences) est signalé comme tel.
 import { APPT_STATUS } from "./appointments";
 import { reportFolder } from "./document-folders";
@@ -327,7 +327,7 @@ const CATEGORIES: Record<string, Def> = {
         ],
         tables: [{ title: "Effectif par département", columns: ["Département", "Actifs", "Suspendus", "Partis"], widths: [225, 90, 90, 90], align: ["left", "right", "right", "right"],
           rows: [...new Set(emps.map((e) => e.departmentId))].map((d) => [depName(d), ...["ACTIVE", "SUSPENDED", "LEFT"].map((s) => String(emps.filter((e) => e.departmentId === d && e.status === s).length))]) }],
-        notes: ["Présences, retards et absences : CMD Pro n'enregistre pas encore le pointage du personnel ; ces indicateurs ne peuvent donc pas être calculés. Seuls les congés sont suivis."] };
+        notes: ["Présences, retards et absences : CMDI Pro n'enregistre pas encore le pointage du personnel ; ces indicateurs ne peuvent donc pas être calculés. Seuls les congés sont suivis."] };
     },
   },
   departements: {

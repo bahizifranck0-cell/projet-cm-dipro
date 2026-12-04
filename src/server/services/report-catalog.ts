@@ -207,7 +207,7 @@ export async function runReport(actor: Actor, key: string, p: Params) {
   return def.build(actor, p);
 }
 
-/** PDF : en-tête CMD Pro, période, date de génération et auteur ; archivé dans les documents. */
+/** PDF : en-tête CMDI Pro, période, date de génération et auteur ; archivé dans les documents. */
 export async function reportPdf(actor: Actor, key: string, p: Params) {
   const r = await runReport(actor, key, p);
   const number = await documentNumber("REPORT");

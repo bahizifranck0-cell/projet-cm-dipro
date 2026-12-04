@@ -1,10 +1,10 @@
-# CMD Pro — Rapport final de réalisation et de tests
+# CMDI Pro — Rapport final de réalisation et de tests
 
 Date : 04/11/2026 — Branche : `claude/cmd-pro`
 
 ## 1. Synthèse
 
-CMD Pro est une application web unique (Next.js 16, PostgreSQL 16, Prisma 6, TypeScript), utilisable sur ordinateur, tablette et téléphone. Elle est prévue pour un hébergement **mixte** : un serveur local à l'hôpital, avec sauvegarde en ligne.
+CMDI Pro est une application web unique (Next.js 16, PostgreSQL 16, Prisma 6, TypeScript), utilisable sur ordinateur, tablette et téléphone. Elle est prévue pour un hébergement **mixte** : un serveur local à l'hôpital, avec sauvegarde en ligne.
 
 Les 14 phases du cahier des charges ont été réalisées dans l'ordre. Chaque phase a été testée avant de passer à la suivante, avec des tests automatisés sur une vraie base de données et dans un vrai navigateur.
 

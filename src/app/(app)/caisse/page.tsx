@@ -19,7 +19,7 @@ import { buttonClass } from "@/components/ui/button-class";
 import { fmtDateTime } from "@/lib/labels";
 
 // Module Caisse : structure du module Caisse PREMIDIS (session, solde théorique, entrées/sorties, opérations,
-// billetage à la clôture, historique, rapport) + factures et encaissements CMD Pro (onglet « Factures »).
+// billetage à la clôture, historique, rapport) + factures et encaissements CMDI Pro (onglet « Factures »).
 export const metadata = { title: "Caisse" };
 
 // Les rapports de caisse sont centralisés dans Rapports › Caisses (lecture seule) : ici, journal, sessions, factures.
