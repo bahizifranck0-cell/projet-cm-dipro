@@ -1,4 +1,4 @@
-// Étapes 9-10 (§10, §11) : tableaux de bord par rôle (seulement les données du rôle), tableau du directeur,
+// Étapes 9-10 (§10, §11) : tableau de bord unique (Administrateur = Directeur ; autres rôles : leurs seules données),
 // rapports PDF de chaque service, cahier d'un patient filtré selon le rôle.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,8 @@ import * as spec from "../../src/server/services/specialties";
 import * as cons from "../../src/server/services/consultations";
 import * as billing from "../../src/server/services/billing";
 import * as cash from "../../src/server/services/cash";
-import { roleDashboard, directorDashboard } from "../../src/server/services/dashboard";
+import { roleDashboard } from "../../src/server/services/dashboard";
+import { hospitalDashboard, stockLevel } from "../../src/server/services/hospital-dashboard";
 import { reportPdf, reportsFor, runReport } from "../../src/server/services/report-catalog";
 import { buildSections, categoriesFor, hubPdf, buckets } from "../../src/server/services/report-hub";
 import { actorWithRole, freshSeed } from "../helpers";
@@ -52,16 +53,48 @@ test("tableau de bord : chaque rôle ne reçoit que les sections de son service"
   assert.match(String(gc.cards.find((c) => c.label === "Solde actuel")!.value), /30,00/);
 });
 
-test("tableau du directeur : réservé au directeur ; finances, activité, comparaison, 12 mois", async () => {
-  await assert.rejects(directorDashboard(main.actor, { from, to }), ForbiddenError);
-  await assert.rejects(directorDashboard(fin.actor, { from, to }), ForbiddenError, "la comptable a son propre tableau");
-  const d = await directorDashboard(dg.actor, { from, to });
-  assert.equal(d.finances.rev.toString(), "10");
-  assert.deepEqual(Object.keys(d.finances.byService).sort(), ["Consultations", "Laboratoire"]);
-  assert.equal(d.finances.byService.Laboratoire.USD.toString(), "4");
-  assert.equal(d.activity.patients.total, 1); assert.equal(d.activity.patients.nouveaux, 1);
-  assert.equal(d.activity.consultations, 1);
-  assert.equal(d.evolution.length, 12); assert.equal(d.evolution[11].revenue, 10);
+test("tableau de bord unique : l'Administrateur et le Directeur voient exactement le même tableau", async () => {
+  const [a, g] = await Promise.all([hospitalDashboard(admin.actor), hospitalDashboard(dg.actor)]);
+  assert.equal(a.scope.full, true); assert.equal(g.scope.full, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(g)), JSON.parse(JSON.stringify(a)));
+  assert.deepEqual(g.extras, [], "pas d'autres blocs que ceux de la maquette");
+  assert.equal(g.kpis.patients!.value, 1);
+  assert.equal(g.kpis.emergencies!.value, 1, "arrivée signalée urgente");
+  assert.equal(g.kpis.revenue!.value, 10);
+  assert.equal(g.kpis.revenue!.spark.length, 7); assert.equal(g.kpis.revenue!.spark[6], 10);
+  assert.equal(g.services!.total, 1);
+  assert.equal(g.finance!.points.length, 30); assert.equal(g.finance!.totals.rev, 10); assert.equal(g.finance!.points[29].bal, 10);
+  assert.equal((await hospitalDashboard(dg.actor, { finance: "1a" })).finance!.points.length, 12);
+  assert.equal((await hospitalDashboard(dg.actor, { finance: "7j" })).finance!.points.length, 7);
+  assert.ok(g.stock, "alertes de stock visibles");
+  assert.ok(g.activity.some((x) => x.kind === "caisse" && x.title === "Paiement reçu : $10"));
+  assert.ok(g.activity.some((x) => x.kind === "patient"));
+});
+
+test("tableau de bord unique : les autres rôles n'ont que les blocs et chiffres de leurs droits", async () => {
+  const l = await hospitalDashboard(labr.actor);
+  assert.equal(l.scope.full, false);
+  assert.equal(l.finance, null); assert.equal(l.kpis.revenue, null); assert.equal(l.stock, null);
+  assert.ok(l.extras.some((s) => s.key === "labo" && s.cards.some((c) => c.label === "Analyses en attente")));
+  assert.ok(!l.activity.some((x) => x.kind === "caisse"), "le laboratoire ne voit pas les paiements");
+  const c = await hospitalDashboard(main.actor);
+  assert.equal(c.scope.full, false); assert.ok(c.finance); assert.equal(c.kpis.revenue!.value, 10);
+  const f = await hospitalDashboard(fin.actor);
+  assert.equal(f.scope.full, false); assert.equal(f.finance?.scope, "all");
+  const r = await hospitalDashboard(recep.actor);
+  assert.ok(r.kpis.patients && r.kpis.beds && r.services);
+  if (r.finance) assert.equal(r.finance.scope, "registers", "l'accueil : seulement la petite caisse qu'il tient");
+  assert.ok(!r.extras.flatMap((s) => s.cards).some((x) => x.label.startsWith("Lits ")), "pas de doublon avec la carte « Lits occupés »");
+  const p = await hospitalDashboard(pharma.actor);
+  assert.ok(p.stock); assert.ok(p.extras.some((x) => x.key === "pharmacie"));
+  const n = await hospitalDashboard(nurse.actor);
+  assert.equal(n.finance, null, "l'infirmier ne voit pas l'analyse financière");
+});
+
+test("niveaux d'alerte de stock", () => {
+  assert.equal(stockLevel(0, 10), "critique"); assert.equal(stockLevel(5, 10), "critique");
+  assert.equal(stockLevel(8, 10), "faible"); assert.equal(stockLevel(15, 10), "surveiller");
+  assert.equal(stockLevel(16, 10), "ok"); assert.equal(stockLevel(0, 0), "critique"); assert.equal(stockLevel(3, 0), "ok");
 });
 
 test("rapports : chaque rôle n'exporte que ceux de son service ; le directeur les exporte tous", async () => {

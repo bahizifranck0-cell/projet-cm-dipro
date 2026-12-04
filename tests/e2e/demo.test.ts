@@ -24,8 +24,8 @@ test("connexion de démonstration en un clic, données marquées fictives", asyn
   await p.waitForURL(`${BASE}/`);
   await p.getByText("Démonstration : toutes les données sont fictives.").waitFor();
   // §13 : 3 mois d'historique, 10 lits en 4 chambres, entreprises sous convention
-  await p.goto(`${BASE}/direction`);
-  await p.getByRole("region", { name: "Évolution sur 12 mois" }).getByText("Recettes (équivalent USD)").waitFor();
+  await p.goto(`${BASE}/?fin=1a`);
+  await p.getByRole("region", { name: "Analyse financière" }).getByText("Recettes", { exact: true }).first().waitFor();
   await p.goto(`${BASE}/hospitalisation/chambres`);
   for (const c of ["CH1 — Chambre 1", "CH4 — Chambre 4"]) await p.getByText(c).first().waitFor();
   await p.goto(`${BASE}/entreprises`);

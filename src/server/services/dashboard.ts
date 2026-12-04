@@ -1,13 +1,13 @@
-// Tableaux de bord (cahier des charges §10). Chaque section n'est calculée que si le rôle a le droit de voir
+// Indicateurs propres à chaque service (cahier des charges §10), repris dans le tableau de bord unique
+// (voir hospital-dashboard.ts) pour les rôles qui n'ont pas la vue complète. Chaque section n'est calculée que si le rôle a le droit de voir
 // les données qu'elle contient ; aucune valeur n'est inventée.
 import { Prisma, type CashRegister, type Currency } from "@prisma/client";
 import { db } from "../db";
-import { can, ForbiddenError, type Actor } from "../auth/actor";
+import { can, type Actor } from "../auth/actor";
 import { todayBounds } from "@/lib/normalize";
-import { canUseRegister, REGISTER_LABEL, REGISTERS } from "./cash";
-import { fmtMoney, currentRate } from "./billing";
+import { canUseRegister } from "./cash";
+import { fmtMoney } from "./billing";
 import { BLOOD_GROUP } from "./patients";
-import { revenueByService, bedOccupancy } from "./report-catalog";
 import { companyBalances } from "./companies";
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
@@ -156,96 +156,4 @@ export async function roleDashboard(actor: Actor): Promise<DashSection[]> {
     ] });
   }
   return sections;
-}
-
-// ── Tableau de bord du directeur général ──
-export type DgFilter = { from: Date; to: Date; departmentId?: string };
-const prev = (f: DgFilter) => { const len = f.to.getTime() - f.from.getTime(); return { from: new Date(f.from.getTime() - len), to: f.from }; };
-async function usdTotal(rows: { currency: Currency; amount: Prisma.Decimal }[], rate: Prisma.Decimal | null) {
-  return rows.reduce((a, r) => a.add(r.currency === "USD" ? r.amount : rate ? r.amount.div(rate) : D(0)), D(0)).toDecimalPlaces(2);
-}
-
-export async function directorDashboard(actor: Actor, f: DgFilter) {
-  if (!can(actor, "expenses", "validate") || !can(actor, "reports", "view") || !can(actor, "finance", "view")) throw new ForbiddenError();
-  const rate = await currentRate();
-  const P = prev(f);
-  const { start } = todayBounds();
-  const week = new Date(start.getTime() - 6 * 86400e3), month = new Date(start.getTime() - 29 * 86400e3);
-  const payIn = async (from: Date, to: Date) => usdTotal((await db.payment.groupBy({ by: ["currency"], where: { receivedAt: { gte: from, lt: to } }, _sum: { amount: true } })).map((x) => ({ currency: x.currency, amount: x._sum.amount ?? D(0) })), rate);
-  const expOut = async (from: Date, to: Date) => usdTotal((await db.expense.groupBy({ by: ["currency"], where: { status: "PAID", paidAt: { gte: from, lt: to } }, _sum: { amount: true } })).map((x) => ({ currency: x.currency, amount: x._sum.amount ?? D(0) })), rate);
-  const now = new Date();
-  const [revDay, revWeek, revMonth, rev, revPrev, exp, expPrev] = await Promise.all([payIn(start, now), payIn(week, now), payIn(month, now), payIn(f.from, f.to), payIn(P.from, P.to), expOut(f.from, f.to), expOut(P.from, P.to)]);
-  const byService = await revenueByService(f.from, f.to);
-  const registers = await Promise.all(REGISTERS.map(async (r) => ({ register: r, label: REGISTER_LABEL[r], ...(await registerState(r).then((x) => ({ rows: x }))) })));
-  const unpaid = await db.invoice.findMany({ where: { type: { not: "COMPANY" }, status: { in: ["ISSUED", "PARTIALLY_PAID"] } }, select: { total: true, amountPaid: true, currency: true } });
-  const companies = await companyBalances(actor);
-  const variances = await db.cashSession.findMany({ where: { closedAt: { gte: f.from, lt: f.to }, NOT: { difference: 0 } }, select: { difference: true, currency: true, register: true } });
-
-  // Activité (filtrable par service : passages orientés vers ce service)
-  const vWhere = (from: Date, to: Date): Prisma.VisitWhereInput => ({ arrivedAt: { gte: from, lt: to }, status: { not: "CANCELLED" }, orientedToDepartmentId: f.departmentId });
-  const patientsIn = async (from: Date, to: Date) => {
-    const v = await db.visit.findMany({ where: vWhere(from, to), select: { patientId: true, patient: { select: { createdAt: true } } }, distinct: ["patientId"] });
-    return { total: v.length, nouveaux: v.filter((x) => x.patient.createdAt >= from).length };
-  };
-  const [pts, ptsPrev, present, admitted, cons, consPrev, byDoctor, labs, labsPrev, rx, adm, dis, beds] = await Promise.all([
-    patientsIn(f.from, f.to), patientsIn(P.from, P.to),
-    db.visit.count({ where: { status: { in: ["WAITING", "ORIENTED", "IN_CONSULTATION"] } } }),
-    db.admission.count({ where: { status: "ACTIVE" } }),
-    db.consultation.count({ where: { startedAt: { gte: f.from, lt: f.to }, status: { not: "CANCELLED" }, ...(f.departmentId ? { specialty: { departments: { some: { departmentId: f.departmentId } } } } : {}) } }),
-    db.consultation.count({ where: { startedAt: { gte: P.from, lt: P.to }, status: { not: "CANCELLED" }, ...(f.departmentId ? { specialty: { departments: { some: { departmentId: f.departmentId } } } } : {}) } }),
-    db.consultation.groupBy({ by: ["doctorId"], where: { startedAt: { gte: f.from, lt: f.to }, status: { not: "CANCELLED" } }, _count: { _all: true } }),
-    db.labRequestItem.count({ where: { labRequest: { requestedAt: { gte: f.from, lt: f.to }, status: { not: "CANCELLED" } } } }),
-    db.labRequestItem.count({ where: { labRequest: { requestedAt: { gte: P.from, lt: P.to }, status: { not: "CANCELLED" } } } }),
-    db.prescription.count({ where: { createdAt: { gte: f.from, lt: f.to }, status: { not: "CANCELLED" } } }),
-    db.admission.count({ where: { admittedAt: { gte: f.from, lt: f.to } } }),
-    db.admission.count({ where: { dischargedAt: { gte: f.from, lt: f.to } } }),
-    db.bed.groupBy({ by: ["status"], _count: { _all: true } }),
-  ]);
-  const doctors = await db.employee.findMany({ where: { id: { in: byDoctor.map((x) => x.doctorId) } }, select: { id: true, firstName: true, lastName: true } });
-  const bedN = (s: string) => beds.find((b) => b.status === s)?._count._all ?? 0;
-  const occupancy = await bedOccupancy(f.from, f.to);
-  const occN = occupancy.reduce((a, r) => a + r.nights, 0), occCap = occupancy.reduce((a, r) => a + r.capacity, 0);
-
-  // Stocks
-  const limit = new Date(Date.now() + 30 * 86400e3);
-  const [lots, ruptures, expiring, blood] = await Promise.all([
-    db.productLot.findMany({ where: { quantityOnHand: { gt: 0 }, purchasePrice: { not: null }, product: { active: true } }, include: { product: { select: { currency: true } } } }),
-    db.product.count({ where: { active: true, quantityOnHand: 0 } }),
-    db.productLot.count({ where: { quantityOnHand: { gt: 0 }, expiryDate: { not: null, lte: limit } } }),
-    db.bloodUnit.groupBy({ by: ["bloodGroup"], where: { status: "AVAILABLE", expiryDate: { gte: start } }, _count: { _all: true } }),
-  ]);
-  const stockValue = await usdTotal(lots.map((l) => ({ currency: l.product.currency, amount: l.purchasePrice!.mul(l.quantityOnHand) })), rate);
-
-  // Alertes + décisions en attente
-  const [critical, expenses, credits, outbox] = await Promise.all([
-    db.labRequest.findMany({ where: { critical: true, requestedAt: { gte: new Date(Date.now() - 7 * 86400e3) } }, orderBy: { requestedAt: "desc" }, take: 10, include: { patient: true } }),
-    db.expense.findMany({ where: { status: "SUBMITTED" }, orderBy: { requestedAt: "asc" }, take: 20 }),
-    db.creditRequest.findMany({ where: { status: "PENDING" }, orderBy: { requestedAt: "asc" }, take: 20, include: { patient: true } }),
-    db.syncOutbox.findFirst({ where: { sentAt: null }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
-  ]);
-  const syncLate = !!outbox && Date.now() - outbox.createdAt.getTime() > 24 * 3600e3;
-
-  // Évolution sur 12 mois (recettes et dépenses en équivalent USD, patients distincts)
-  const months: { key: string; label: string; from: Date; to: Date }[] = [];
-  const base = new Date(Date.now() + 2 * 3600e3);
-  for (let i = 11; i >= 0; i--) {
-    const y = base.getUTCFullYear(), mo = base.getUTCMonth() - i;
-    const from = new Date(Date.UTC(y, mo, 1) - 2 * 3600e3), to = new Date(Date.UTC(y, mo + 1, 1) - 2 * 3600e3);
-    const k = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
-    months.push({ key: k, label: new Date(Date.UTC(y, mo, 15)).toLocaleDateString("fr-FR", { month: "short", year: "2-digit", timeZone: "UTC" }), from, to });
-  }
-  const evolution = await Promise.all(months.map(async (m) => ({ ...m, revenue: Number(await payIn(m.from, m.to)), expenses: Number(await expOut(m.from, m.to)), patients: (await db.visit.findMany({ where: { arrivedAt: { gte: m.from, lt: m.to }, status: { not: "CANCELLED" } }, select: { patientId: true }, distinct: ["patientId"] })).length })));
-
-  return {
-    rate,
-    finances: { revDay, revWeek, revMonth, rev, revPrev, exp, expPrev, result: rev.sub(exp), resultPrev: revPrev.sub(expPrev), byService, registers,
-      unpaid: (["USD", "CDF"] as const).map((c) => ({ currency: c, v: unpaid.filter((x) => x.currency === c).reduce((a, x) => a.add(x.total.sub(x.amountPaid)), D(0)) })),
-      companies, variances },
-    activity: { patients: pts, patientsPrev: ptsPrev, present, admitted, consultations: cons, consultationsPrev: consPrev, labs, labsPrev, prescriptions: rx, admissions: adm, discharges: dis,
-      byDoctor: byDoctor.map((x) => { const d = doctors.find((e) => e.id === x.doctorId); return { name: d ? `Dr ${d.lastName.toUpperCase()} ${d.firstName}` : "—", count: x._count._all }; }).sort((a, b) => b.count - a.count),
-      beds: { available: bedN("AVAILABLE"), occupied: bedN("OCCUPIED"), rateNow: bedN("AVAILABLE") + bedN("OCCUPIED") ? Math.round((bedN("OCCUPIED") / (bedN("AVAILABLE") + bedN("OCCUPIED"))) * 100) : 0, ratePeriod: occCap ? Math.round((occN / occCap) * 100) : 0 } },
-    stocks: { stockValue, ruptures, expiring, blood: Object.entries(BLOOD_GROUP).map(([g, l]) => ({ label: l, count: blood.find((b) => b.bloodGroup === g)?._count._all ?? 0 })) },
-    alerts: { critical, ruptures, variances: variances.length, expenses, credits, syncLate, syncOldest: outbox?.createdAt ?? null },
-    evolution,
-  };
 }

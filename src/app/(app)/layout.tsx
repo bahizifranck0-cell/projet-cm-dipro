@@ -30,9 +30,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           user={{ name: actor.displayName, role: actor.roleName, employeeId: actor.employeeId, avatar: <Avatar employeeId={actor.employeeId} hasPhoto={!!photo?.photoPath} name={actor.displayName} size={36} /> }} />
         <main id="contenu" className="pb-bottom-nav min-w-0 flex-1 px-4 pt-5 sm:px-6 md:pt-6 lg:px-10 lg:pt-8">
           {/* En-tête principal (tablette et ordinateur) : cloche des notifications en haut à droite, visible sur tous les modules. */}
-          <header className="pointer-events-none sticky top-4 z-30 mx-auto -mb-2 hidden max-w-7xl justify-end md:flex lg:top-6">
-            <div className="pointer-events-auto"><NotificationBell count={notificationTotal(counts)} /></div>
-          </header>
+          {/* Sur le tableau de bord, la cloche fait partie de son propre en-tête. */}
+          {path !== "/" && (
+            <header className="pointer-events-none sticky top-4 z-30 mx-auto -mb-2 hidden max-w-7xl justify-end md:flex lg:top-6">
+              <div className="pointer-events-auto"><NotificationBell count={notificationTotal(counts)} /></div>
+            </header>
+          )}
           {isDemo() && <p role="note" className="mx-auto mb-4 max-w-7xl rounded-xl border border-warning/50 bg-warning/10 px-3 py-2 text-center text-sm text-[#ffe7b3]">Démonstration : toutes les données sont fictives.</p>}
           <div className="mx-auto max-w-7xl">{children}</div>
         </main>

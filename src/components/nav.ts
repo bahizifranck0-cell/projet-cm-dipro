@@ -16,7 +16,6 @@ const BADGE_OF: Record<string, string> = {
 export function navFor(actor: Actor, counts: Record<string, number> = {}): NavItem[] {
   const items: (NavItem & { show: boolean })[] = [
     { href: "/", label: "Tableau de bord", short: "Accueil", icon: "LayoutDashboard", section: "main", show: can(actor, "dashboard", "view") },
-    { href: "/direction", label: "Tableau de bord du directeur", short: "Direction", icon: "BarChart3", section: "main", show: can(actor, "expenses", "validate") && can(actor, "reports", "view") },
     { href: "/reception", label: "Réception", icon: "ConciergeBell", section: "main", show: can(actor, "reception", "view") },
     { href: "/patients", label: "Patients", icon: "Contact", section: "main", show: can(actor, "patients", "view") },
     { href: "/medecin", label: "Espace médecin", short: "Médecin", icon: "Stethoscope", section: "main", show: can(actor, "consultations", "create") },

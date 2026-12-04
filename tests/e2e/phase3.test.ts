@@ -81,7 +81,7 @@ test("Phase 3 — parcours complet", async (t) => {
 
   await t.test("connexion du Super Administrateur", async () => {
     await loginAs(admin, ADMIN.u, ADMIN.p);
-    await admin.getByRole("heading", { name: /Bonjour|Bonsoir/ }).waitFor();
+    await admin.getByRole("heading", { name: "Tableau de bord", level: 1 }).waitFor();
     // les modules d'administration sont regroupés dans « Paramètres »
     await admin.locator("#cmdpro-sidebar").getByRole("link", { name: "Paramètres", exact: true }).click();
     await admin.waitForURL(/\/parametres$/);

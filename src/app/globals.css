@@ -140,3 +140,59 @@ body {
 .cash-lift:active { transform: translateY(0) scale(0.98); }
 @keyframes cash-pop { 0%, 100% { box-shadow: 0 0 0 0 rgba(140, 192, 255, 0.45); } 50% { box-shadow: 0 0 0 10px rgba(140, 192, 255, 0); } }
 .cash-pop { animation: cash-pop 2.4s ease-in-out infinite; }
+
+/* ── Tableau de bord de l'hôpital (page d'accueil) ─────────────
+   Surface claire de la maquette validée ; la lune de l'en-tête bascule en version sombre (préférence du poste). */
+.hdash {
+  --hd-bg: #eef3fc;
+  --hd-card: #ffffff;
+  --hd-line: #e4eaf5;
+  --hd-soft: #f3f6fd;
+  --hd-text: #0f1d40;
+  --hd-sub: #334366;
+  --hd-muted: #5a6a8c;
+  --hd-blue: #2f6bf6;
+  --hd-blue-text: #1d4fd1;
+  --hd-blue-soft: #e8f0ff;
+  --hd-green: #1fb36b;
+  --hd-green-text: #13723f;
+  --hd-green-soft: #e2f7ec;
+  --hd-red: #ef4444;
+  --hd-red-text: #c42020;
+  --hd-red-soft: #ffe7e7;
+  --hd-orange: #f59e0b;
+  --hd-orange-text: #b04a06;
+  --hd-orange-soft: #fff1dc;
+  --hd-purple: #9b6bf2;
+  --hd-purple-text: #6d3fd0;
+  --hd-purple-soft: #f0eaff;
+  --hd-shadow: 0 6px 24px rgba(31, 60, 130, 0.07);
+  color-scheme: light;
+  color: var(--hd-text);
+  background: var(--hd-bg);
+  border-radius: 1.75rem;
+}
+.hdash[data-theme="dark"] {
+  --hd-bg: #0b1733;
+  --hd-card: #12224a;
+  --hd-line: #22365f;
+  --hd-soft: #182c58;
+  --hd-text: #f1f5ff;
+  --hd-sub: #c9d6f2;
+  --hd-muted: #a8b8da;
+  --hd-blue-text: #a9c6ff;
+  --hd-blue-soft: #1d3a7a;
+  --hd-green-text: #5fe3a1;
+  --hd-green-soft: #143f33;
+  --hd-red-text: #ff9a9a;
+  --hd-red-soft: #4a1f2c;
+  --hd-orange-text: #ffc675;
+  --hd-orange-soft: #47341a;
+  --hd-purple-text: #c7adff;
+  --hd-purple-soft: #2f2660;
+  --hd-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+.hd-card { background: var(--hd-card); border-radius: 1.25rem; box-shadow: var(--hd-shadow); border: 1px solid var(--hd-line); }
+.hd-muted { color: var(--hd-muted); }
+.hdash :focus-visible { outline: 2px solid var(--hd-blue); outline-offset: 2px; }
