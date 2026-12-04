@@ -43,10 +43,17 @@ before(async () => {
   const rx = await db.prescription.create({ data: { patientId: ids.rx, prescriberId: doc.empId, items: { create: [{ medication: DOLI, dosage: "1 cp", frequency: "3 fois par jour", instructions: "Après le repas", quantity: 6 }] } } });
   ids.prescription = rx.id;
   if (!(await db.cashSession.findFirst({ where: { register: "PHARMACY", currency: "USD", closedAt: null } })))
-    await db.cashSession.create({ data: { register: "PHARMACY", currency: "USD", cashierId: pharm.userId, openingFloat: "0" } });
+    ids.session = (await db.cashSession.create({ data: { register: "PHARMACY", currency: "USD", cashierId: pharm.userId, openingFloat: "0" } })).id;
   server = await startServer(); browser = await chromium.launch();
 });
-after(async () => { await browser?.close(); stopServer(server); await db.$disconnect(); });
+after(async () => {
+  await browser?.close(); stopServer(server);
+  // ne rien laisser ouvert pour les scénarios suivants : séjours de test terminés, caisse de test fermée
+  await db.admission.updateMany({ where: { id: { in: [ids.adm_urg, ids.adm_hos].filter(Boolean) } }, data: { status: "DISCHARGED", dischargedAt: new Date() } });
+  await db.visit.updateMany({ where: { patientId: { in: [ids.urg, ids.hos].filter(Boolean) } }, data: { status: "CLOSED" } });
+  if (ids.session) await db.cashSession.update({ where: { id: ids.session }, data: { closedAt: new Date(), closedById: pharm.userId } });
+  await db.$disconnect();
+});
 
 test("Pharmacie — Ordonnances, Boutique & Consommation, Stock", async (t) => {
   const p = await openAs(browser, errors, pharm.username);
